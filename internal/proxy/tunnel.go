@@ -3,14 +3,38 @@ package proxy
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"sync"
+	"time"
+
+	"github.com/Resinat/Resin/internal/netutil"
+	"github.com/Resinat/Resin/internal/outbound"
+	"github.com/Resinat/Resin/internal/routing"
+	M "github.com/sagernet/sing/common/metadata"
 )
+
+type tunnelDeps struct {
+	router      *routing.Router
+	pool        outbound.PoolAccessor
+	health      HealthRecorder
+	metricsSink MetricsEventSink
+	bypass      *TargetBypassMatcher
+}
 
 type preparedTunnel struct {
 	upstreamConn net.Conn
 	recordResult func(bool)
+}
+
+type tunnelPrepareResult struct {
+	route         routing.RouteResult
+	session       *preparedTunnel
+	proxyErr      *ProxyError
+	upstreamStage string
+	upstreamErr   error
+	canceled      bool
 }
 
 type tunnelRelayResult struct {
@@ -30,6 +54,103 @@ type tunnelPumpOptions struct {
 	noIngressStage              string
 	noEgressStage               string
 	prefetchDrainStage          string
+}
+
+func prepareConnectTunnel(
+	ctx context.Context,
+	deps tunnelDeps,
+	platformName string,
+	account string,
+	target string,
+) tunnelPrepareResult {
+	if deps.bypass != nil && deps.bypass.ShouldBypass(target) {
+		return prepareDirectConnectTunnel(ctx, deps, target)
+	}
+
+	routed, routeErr := resolveRoutedOutbound(deps.router, deps.pool, platformName, account, target)
+	if routeErr != nil {
+		return tunnelPrepareResult{proxyErr: routeErr}
+	}
+
+	domain := netutil.ExtractDomain(target)
+	nodeHashRaw := routed.Route.NodeHash
+	if deps.health != nil {
+		go deps.health.RecordLatency(nodeHashRaw, domain, nil)
+	}
+
+	rawConn, err := routed.Outbound.DialContext(ctx, "tcp", M.ParseSocksaddr(target))
+	if err != nil {
+		proxyErr := classifyConnectError(err)
+		if proxyErr == nil {
+			return tunnelPrepareResult{
+				route:    routed.Route,
+				canceled: true,
+			}
+		}
+		if deps.health != nil {
+			recordPassiveResultAsync(deps.health, routed.Route, false)
+		}
+		return tunnelPrepareResult{
+			route:         routed.Route,
+			proxyErr:      proxyErr,
+			upstreamStage: "connect_dial",
+			upstreamErr:   err,
+		}
+	}
+
+	recordResult := func(ok bool) {
+		if deps.health != nil {
+			recordPassiveResultAsync(deps.health, routed.Route, ok)
+		}
+	}
+
+	var upstreamBase net.Conn = rawConn
+	if deps.metricsSink != nil {
+		deps.metricsSink.OnConnectionLifecycle(ConnectionOutbound, ConnectionOpen)
+		upstreamBase = newCountingConn(rawConn, deps.metricsSink)
+	}
+
+	upstreamConn := newTLSLatencyConn(upstreamBase, func(latency time.Duration) {
+		if deps.health != nil {
+			deps.health.RecordLatency(nodeHashRaw, domain, &latency)
+		}
+	})
+
+	return tunnelPrepareResult{
+		route: routed.Route,
+		session: &preparedTunnel{
+			upstreamConn: upstreamConn,
+			recordResult: recordResult,
+		},
+	}
+}
+
+func prepareDirectConnectTunnel(ctx context.Context, deps tunnelDeps, target string) tunnelPrepareResult {
+	var dialer net.Dialer
+	rawConn, err := dialer.DialContext(ctx, "tcp", target)
+	if err != nil {
+		proxyErr := classifyConnectError(err)
+		if proxyErr == nil {
+			return tunnelPrepareResult{canceled: true}
+		}
+		return tunnelPrepareResult{
+			proxyErr:      proxyErr,
+			upstreamStage: "connect_direct_dial",
+			upstreamErr:   err,
+		}
+	}
+
+	var upstreamConn net.Conn = rawConn
+	if deps.metricsSink != nil {
+		deps.metricsSink.OnConnectionLifecycle(ConnectionOutbound, ConnectionOpen)
+		upstreamConn = newCountingConn(rawConn, deps.metricsSink)
+	}
+	return tunnelPrepareResult{
+		session: &preparedTunnel{
+			upstreamConn: upstreamConn,
+			recordResult: func(bool) {},
+		},
+	}
 }
 
 func pumpPreparedTunnel(

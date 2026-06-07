@@ -392,6 +392,103 @@ func TestSocks5Handler_E2EConnectSuccess(t *testing.T) {
 	t.Fatal("expected RecordResult call for SOCKS5 success")
 }
 
+func TestSocks5Handler_CONNECTBypassDialsDirect(t *testing.T) {
+	emitter := newMockEventEmitter()
+
+	targetLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen target: %v", err)
+	}
+	defer targetLn.Close()
+
+	targetDone := make(chan struct{})
+	go func() {
+		defer close(targetDone)
+		conn, err := targetLn.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.Copy(conn, conn)
+	}()
+
+	handler := NewSocks5Handler(Socks5HandlerConfig{
+		ProxyToken:       "tok",
+		AuthVersion:      string(config.AuthVersionV1),
+		Events:           emitter,
+		Timeout:          time.Second,
+		ProxyBypassRules: []string{"127.*"},
+	})
+
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeConn(serverConn)
+	}()
+
+	if _, err := clientConn.Write([]byte{socks5Version, 0x01, socks5AuthUser}); err != nil {
+		t.Fatalf("write method selection: %v", err)
+	}
+	reply := make([]byte, 2)
+	if _, err := io.ReadFull(clientConn, reply); err != nil {
+		t.Fatalf("read method selection reply: %v", err)
+	}
+	if !bytes.Equal(reply, []byte{socks5Version, socks5AuthUser}) {
+		t.Fatalf("method selection reply: got %v, want %v", reply, []byte{socks5Version, socks5AuthUser})
+	}
+
+	if _, err := clientConn.Write(socks5UserPassPayload("plat.acct", "tok")); err != nil {
+		t.Fatalf("write auth payload: %v", err)
+	}
+	if _, err := io.ReadFull(clientConn, reply); err != nil {
+		t.Fatalf("read auth reply: %v", err)
+	}
+	if !bytes.Equal(reply, []byte{0x01, 0x00}) {
+		t.Fatalf("auth reply: got %v, want %v", reply, []byte{0x01, 0x00})
+	}
+
+	targetAddr := targetLn.Addr().String()
+	if _, err := clientConn.Write(socks5ConnectRequest(targetAddr)); err != nil {
+		t.Fatalf("write connect request: %v", err)
+	}
+	connectReply := make([]byte, 10)
+	if _, err := io.ReadFull(clientConn, connectReply); err != nil {
+		t.Fatalf("read connect reply: %v", err)
+	}
+	if connectReply[0] != socks5Version || connectReply[1] != socks5RepSuccess {
+		t.Fatalf("connect reply: got %v, want success", connectReply)
+	}
+
+	const payload = "direct-socks5"
+	if _, err := clientConn.Write([]byte(payload)); err != nil {
+		t.Fatalf("write tunneled payload: %v", err)
+	}
+	echo := make([]byte, len(payload))
+	if _, err := io.ReadFull(clientConn, echo); err != nil {
+		t.Fatalf("read tunneled echo: %v", err)
+	}
+	if string(echo) != payload {
+		t.Fatalf("echo payload: got %q, want %q", string(echo), payload)
+	}
+
+	_ = clientConn.Close()
+	<-done
+	<-targetDone
+
+	select {
+	case logEv := <-emitter.logCh:
+		if logEv.NodeHash != "" {
+			t.Fatalf("direct bypass should not record a routed node, got %q", logEv.NodeHash)
+		}
+		if !logEv.NetOK {
+			t.Fatal("direct bypass SOCKS5 CONNECT should log net_ok=true")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("expected direct SOCKS5 request log event")
+	}
+}
+
 func TestSocks5Handler_E2EConnectFailoverToSameIPCandidate(t *testing.T) {
 	env := newProxyE2EEnv(t)
 	emitter := newMockEventEmitter()

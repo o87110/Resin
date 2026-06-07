@@ -271,6 +271,7 @@ func TestRouteRequest_StickyThenSameIPThenPriorityTierFallback(t *testing.T) {
 		string(platform.ReverseProxyEmptyAccountBehaviorRandom),
 		"",
 		string(platform.AllocationPolicyBalanced),
+		false,
 	)
 	pool.addPlatform(plat)
 

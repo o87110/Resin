@@ -30,6 +30,7 @@ type ForwardProxyConfig struct {
 	MetricsSink       MetricsEventSink
 	OutboundTransport OutboundTransportConfig
 	TransportPool     *OutboundTransportPool
+	ProxyBypassRules  []string
 }
 
 // ForwardProxy implements an HTTP forward proxy with Proxy-Authorization
@@ -45,6 +46,9 @@ type ForwardProxy struct {
 	transportConfig   OutboundTransportConfig
 	transportPool     *OutboundTransportPool
 	transportPoolOnce sync.Once
+	directTransport   *http.Transport
+	directOnce        sync.Once
+	bypass            *TargetBypassMatcher
 }
 
 // NewForwardProxy creates a new forward proxy handler.
@@ -72,6 +76,7 @@ func NewForwardProxy(cfg ForwardProxyConfig) *ForwardProxy {
 		metricsSink:     cfg.MetricsSink,
 		transportConfig: transportCfg,
 		transportPool:   transportPool,
+		bypass:          NewTargetBypassMatcher(cfg.ProxyBypassRules),
 	}
 }
 
@@ -82,6 +87,13 @@ func (p *ForwardProxy) outboundHTTPTransport(routed routedOutbound) *http.Transp
 		}
 	})
 	return p.transportPool.Get(routed.Route.NodeHash, routed.Outbound, p.metricsSink)
+}
+
+func (p *ForwardProxy) directHTTPTransport() *http.Transport {
+	p.directOnce.Do(func() {
+		p.directTransport = newDirectHTTPTransport(p.transportConfig, p.metricsSink)
+	})
+	return p.directTransport
 }
 
 func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -307,17 +319,27 @@ func (p *ForwardProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	defer lifecycle.finish()
 	lifecycle.setAccount(account)
 
-	routed, routeErr := resolveRoutedOutbound(p.router, p.pool, platName, account, r.Host)
-	if routeErr != nil {
-		lifecycle.setProxyError(routeErr)
-		lifecycle.setHTTPStatus(routeErr.HTTPCode)
-		writeProxyError(w, routeErr)
-		return
+	var route routing.RouteResult
+	var hasRoute bool
+	var transport *http.Transport
+	if p.bypass != nil && p.bypass.ShouldBypass(r.Host) {
+		transport = p.directHTTPTransport()
+	} else {
+		routed, routeErr := resolveRoutedOutbound(p.router, p.pool, platName, account, r.Host)
+		if routeErr != nil {
+			lifecycle.setProxyError(routeErr)
+			lifecycle.setHTTPStatus(routeErr.HTTPCode)
+			writeProxyError(w, routeErr)
+			return
+		}
+		route = routed.Route
+		hasRoute = true
+		lifecycle.setRouteResult(route)
+		if p.health != nil {
+			go p.health.RecordLatency(route.NodeHash, netutil.ExtractDomain(r.Host), nil)
+		}
+		transport = p.outboundHTTPTransport(routed)
 	}
-	lifecycle.setRouteResult(routed.Route)
-	go p.health.RecordLatency(routed.Route.NodeHash, netutil.ExtractDomain(r.Host), nil)
-
-	transport := p.outboundHTTPTransport(routed)
 	outReq := prepareForwardOutboundRequest(r)
 	upstreamTrace := newUpstreamRequestTrace()
 	outReq = outReq.WithContext(httptrace.WithClientTrace(outReq.Context(), upstreamTrace.clientTrace()))
@@ -348,7 +370,9 @@ func (p *ForwardProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		lifecycle.setProxyError(proxyErr)
 		lifecycle.setUpstreamError("forward_roundtrip", err)
 		lifecycle.setHTTPStatus(proxyErr.HTTPCode)
-		go p.health.RecordResult(routed.Route.NodeHash, false)
+		if hasRoute {
+			recordPassiveResultAsync(p.health, route, false)
+		}
 		writeProxyError(w, proxyErr)
 		return
 	}
@@ -367,13 +391,17 @@ func (p *ForwardProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			lifecycle.setProxyError(ErrUpstreamRequestFailed)
 			lifecycle.setUpstreamError("forward_upstream_to_client_copy", copyErr)
 			lifecycle.setNetOK(false)
-			go p.health.RecordResult(routed.Route.NodeHash, false)
+			if hasRoute {
+				recordPassiveResultAsync(p.health, route, false)
+			}
 		}
 		return
 	}
 
 	// Full body transfer succeeded — count as network success even for 5xx HTTP.
-	go p.health.RecordResult(routed.Route.NodeHash, true)
+	if hasRoute {
+		recordPassiveResultAsync(p.health, route, true)
+	}
 }
 
 func (p *ForwardProxy) handleCONNECT(w http.ResponseWriter, r *http.Request) {
@@ -389,58 +417,13 @@ func (p *ForwardProxy) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 	defer lifecycle.finish()
 	lifecycle.setAccount(account)
 
-	connectResult := establishConnectWithFailover(
-		r.Context(),
-		p.router,
-		p.pool,
-		platName,
-		account,
-		target,
-		p.health,
-		"connect_dial",
-	)
-	lifecycle.log.ConnectAttemptTrace = connectResult.attempts
-	lifecycle.log.ConnectAttemptCount, lifecycle.log.ConnectFailoverUsed = connectAttemptSummary(connectResult.attempts)
-	if connectResult.routed.Route.NodeHash != node.Zero {
-		lifecycle.setRouteResult(connectResult.routed.Route)
-	}
-	if connectResult.canceled {
-		lifecycle.setNetOK(true)
+	session, proxyErr := p.prepareForwardConnectSession(r.Context(), platName, account, target, lifecycle)
+	if proxyErr != nil {
+		writeProxyError(w, proxyErr)
 		return
 	}
-	if connectResult.proxyErr != nil {
-		lifecycle.setProxyError(connectResult.proxyErr)
-		lifecycle.setUpstreamError("connect_dial", connectResult.dialErr)
-		lifecycle.setHTTPStatus(connectResult.proxyErr.HTTPCode)
-		writeProxyError(w, connectResult.proxyErr)
+	if session == nil {
 		return
-	}
-	routed := connectResult.routed
-	rawConn := connectResult.conn
-	nodeHashRaw := routed.Route.NodeHash
-	domain := netutil.ExtractDomain(target)
-	recordConnectResult := func(ok bool) {
-		lifecycle.setNetOK(ok)
-		if p.health != nil {
-			go p.health.RecordResult(nodeHashRaw, ok)
-		}
-	}
-
-	var upstreamBase net.Conn = rawConn
-	if p.metricsSink != nil {
-		p.metricsSink.OnConnectionLifecycle(ConnectionOutbound, ConnectionOpen)
-		upstreamBase = newCountingConn(rawConn, p.metricsSink)
-	}
-
-	upstreamConn := newTLSLatencyConn(upstreamBase, func(latency time.Duration) {
-		if p.health != nil {
-			p.health.RecordLatency(nodeHashRaw, domain, &latency)
-		}
-	})
-
-	session := &preparedTunnel{
-		upstreamConn: upstreamConn,
-		recordResult: recordConnectResult,
 	}
 
 	// Hijack the client connection.
@@ -493,6 +476,83 @@ func (p *ForwardProxy) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 	}
 	lifecycle.setNetOK(relay.netOK)
 	session.recordResult(relay.netOK)
+}
+
+func (p *ForwardProxy) prepareForwardConnectSession(
+	ctx context.Context,
+	platName string,
+	account string,
+	target string,
+	lifecycle *requestLifecycle,
+) (*preparedTunnel, *ProxyError) {
+	if p.bypass != nil && p.bypass.ShouldBypass(target) {
+		prepare := prepareDirectConnectTunnel(ctx, tunnelDeps{metricsSink: p.metricsSink}, target)
+		if prepare.canceled {
+			lifecycle.setNetOK(true)
+			return nil, nil
+		}
+		if prepare.proxyErr != nil {
+			lifecycle.setProxyError(prepare.proxyErr)
+			lifecycle.setUpstreamError(prepare.upstreamStage, prepare.upstreamErr)
+			lifecycle.setHTTPStatus(prepare.proxyErr.HTTPCode)
+			return nil, prepare.proxyErr
+		}
+		return prepare.session, nil
+	}
+
+	connectResult := establishConnectWithFailover(
+		ctx,
+		p.router,
+		p.pool,
+		platName,
+		account,
+		target,
+		p.health,
+		"connect_dial",
+	)
+	lifecycle.log.ConnectAttemptTrace = connectResult.attempts
+	lifecycle.log.ConnectAttemptCount, lifecycle.log.ConnectFailoverUsed = connectAttemptSummary(connectResult.attempts)
+	if connectResult.routed.Route.NodeHash != node.Zero {
+		lifecycle.setRouteResult(connectResult.routed.Route)
+	}
+	if connectResult.canceled {
+		lifecycle.setNetOK(true)
+		return nil, nil
+	}
+	if connectResult.proxyErr != nil {
+		lifecycle.setProxyError(connectResult.proxyErr)
+		lifecycle.setUpstreamError("connect_dial", connectResult.dialErr)
+		lifecycle.setHTTPStatus(connectResult.proxyErr.HTTPCode)
+		return nil, connectResult.proxyErr
+	}
+
+	routed := connectResult.routed
+	rawConn := connectResult.conn
+	nodeHashRaw := routed.Route.NodeHash
+	domain := netutil.ExtractDomain(target)
+	recordConnectResult := func(ok bool) {
+		lifecycle.setNetOK(ok)
+		if p.health != nil {
+			go p.health.RecordResult(nodeHashRaw, ok)
+		}
+	}
+
+	var upstreamBase net.Conn = rawConn
+	if p.metricsSink != nil {
+		p.metricsSink.OnConnectionLifecycle(ConnectionOutbound, ConnectionOpen)
+		upstreamBase = newCountingConn(rawConn, p.metricsSink)
+	}
+
+	upstreamConn := newTLSLatencyConn(upstreamBase, func(latency time.Duration) {
+		if p.health != nil {
+			p.health.RecordLatency(nodeHashRaw, domain, &latency)
+		}
+	})
+
+	return &preparedTunnel{
+		upstreamConn: upstreamConn,
+		recordResult: recordConnectResult,
+	}, nil
 }
 
 // shouldRecordForwardCopyFailure decides whether an HTTP response body copy

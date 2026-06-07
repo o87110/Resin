@@ -484,6 +484,12 @@ func TestCreatePlatform_BuildsRoutableViewBeforePublish(t *testing.T) {
 	if !plat.View().Contains(hash) {
 		t.Fatalf("new platform view should contain seeded hash %s", hash.Hex())
 	}
+	if created.PassiveCircuitBreakerDisabled {
+		t.Fatal("new platform should default passive circuit breaker to not disabled")
+	}
+	if plat.PassiveCircuitBreakerDisabled {
+		t.Fatal("runtime platform should default passive circuit breaker to not disabled")
+	}
 	if len(created.ExcludeRegexFilters) != 0 {
 		t.Fatalf("new platform exclude_regex_filters = %v, want empty", created.ExcludeRegexFilters)
 	}
@@ -1212,6 +1218,7 @@ func TestDeletePlatform_DoesNotDecodeCorruptPersistedFiltersJSON(t *testing.T) {
 		string(platform.ReverseProxyEmptyAccountBehaviorAccountHeaderRule),
 		"",
 		platformRow.AllocationPolicy,
+		true,
 	))
 
 	cp := &ControlPlaneService{
@@ -1282,6 +1289,7 @@ func TestResetPlatformToDefault_SupportsBuiltInDefaultPlatform(t *testing.T) {
 		string(platform.ReverseProxyEmptyAccountBehaviorAccountHeaderRule),
 		"",
 		defaultRow.AllocationPolicy,
+		true,
 	))
 
 	cp := &ControlPlaneService{
@@ -1443,6 +1451,7 @@ func TestResetPlatformToDefault_DoesNotDecodeCorruptPersistedFiltersJSON(t *test
 		string(platform.ReverseProxyEmptyAccountBehaviorAccountHeaderRule),
 		"",
 		platformRow.AllocationPolicy,
+		true,
 	))
 
 	cp := &ControlPlaneService{

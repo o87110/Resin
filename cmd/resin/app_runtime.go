@@ -419,6 +419,7 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		MetricsSink:       a.metricsManager,
 		OutboundTransport: outboundTransportCfg,
 		TransportPool:     a.transportPool,
+		ProxyBypassRules:  a.envCfg.ProxyBypassRules,
 	})
 
 	reverseProxy := proxy.NewReverseProxy(proxy.ReverseProxyConfig{
@@ -433,6 +434,7 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		MetricsSink:       a.metricsManager,
 		OutboundTransport: outboundTransportCfg,
 		TransportPool:     a.transportPool,
+		ProxyBypassRules:  a.envCfg.ProxyBypassRules,
 	})
 	socksHandler := proxy.NewSocks5Handler(proxy.Socks5HandlerConfig{
 		ProxyToken:          a.envCfg.ProxyToken,
@@ -444,6 +446,7 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		MetricsSink:         a.metricsManager,
 		Timeout:             a.envCfg.Socks5Timeout,
 		AllowInsecureSOCKS4: a.envCfg.AllowInsecureSOCKS4,
+		ProxyBypassRules:    a.envCfg.ProxyBypassRules,
 	})
 
 	inboundHandler := newInboundMux(

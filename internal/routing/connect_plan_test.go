@@ -33,6 +33,7 @@ func TestBuildConnectRoutePlan_StickySameIPThenLowerTiers(t *testing.T) {
 		string(platform.ReverseProxyEmptyAccountBehaviorRandom),
 		"",
 		string(platform.AllocationPolicyBalanced),
+		false,
 	)
 	pool.addPlatform(plat)
 

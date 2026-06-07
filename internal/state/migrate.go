@@ -19,13 +19,17 @@ const (
 	// Keep these version markers in sync with SQL files under migrations/state/.
 	// stateLegacyBaselineVersion must remain fixed to the highest migration
 	// version covered by compatibility detection for pre-migrate databases.
-	stateVersionBaseSchema              = 1
-	stateVersionAddEmptyAccountBehavior = 2
-	stateVersionAddFixedAccountHeader   = 3
-	stateVersionNormalizeMissAction     = 4
-	stateVersionAddExcludeRegexFilters  = 5
-	stateVersionAddPriorityTiers        = 6
-	stateLegacyBaselineVersion          = stateVersionAddFixedAccountHeader
+	stateVersionBaseSchema                       = 1
+	stateVersionAddEmptyAccountBehavior          = 2
+	stateVersionAddFixedAccountHeader            = 3
+	stateVersionNormalizeMissAction              = 4
+	stateVersionAddExcludeRegexFilters           = 5
+	stateVersionAddPriorityTiers                 = 6
+	stateVersionAddIncrementalAliveNodes         = 7
+	stateVersionAddPassiveCircuitBreakerDisabled = 8
+	stateLegacyBaselineVersion                   = stateVersionAddFixedAccountHeader
+
+	stateBaseSchemaMigration = stateMigrationsPath + "/000001_state_base.up.sql"
 )
 
 //go:embed migrations/state/*.sql migrations/cache/*.sql
@@ -114,16 +118,45 @@ func prepareLegacyStateBaseline(db *sql.DB, driver migratedb.Driver) error {
 	if err != nil {
 		return err
 	}
+	hasPassiveCircuitBreakerDisabled, err := hasTableColumn(db, "platforms", "passive_circuit_breaker_disabled")
+	if err != nil {
+		return err
+	}
+	hasIncrementalAliveNodes, err := hasTableColumn(db, "subscriptions", "incremental_alive_nodes")
+	if err != nil {
+		return err
+	}
 
 	switch {
+	case hasEmptyBehavior && hasFixedHeader && hasExcludeRegexFilters && hasPriorityTiers &&
+		hasIncrementalAliveNodes && hasPassiveCircuitBreakerDisabled:
+		return setLegacyMigrationVersion(db, driver, stateVersionAddPassiveCircuitBreakerDisabled)
+	case hasEmptyBehavior && hasFixedHeader && hasExcludeRegexFilters && hasPriorityTiers &&
+		hasIncrementalAliveNodes:
+		return setLegacyMigrationVersion(db, driver, stateVersionAddIncrementalAliveNodes)
 	case hasEmptyBehavior && hasFixedHeader && hasExcludeRegexFilters && hasPriorityTiers:
-		return setMigrationVersion(driver, stateVersionAddPriorityTiers)
+		return setLegacyMigrationVersion(db, driver, stateVersionAddPriorityTiers)
 	case hasEmptyBehavior && hasFixedHeader && hasExcludeRegexFilters:
-		return setMigrationVersion(driver, stateVersionAddExcludeRegexFilters)
+		return setLegacyMigrationVersion(db, driver, stateVersionAddExcludeRegexFilters)
+	case hasEmptyBehavior && hasFixedHeader && hasIncrementalAliveNodes && hasPassiveCircuitBreakerDisabled:
+		if err := ensureLegacyStateLatestColumns(db); err != nil {
+			return err
+		}
+		return setLegacyMigrationVersion(db, driver, stateVersionAddPassiveCircuitBreakerDisabled)
+	case hasEmptyBehavior && hasFixedHeader && hasIncrementalAliveNodes:
+		if err := ensureLegacyStateLatestColumns(db); err != nil {
+			return err
+		}
+		return setLegacyMigrationVersion(db, driver, stateVersionAddPassiveCircuitBreakerDisabled)
+	case hasEmptyBehavior && hasFixedHeader && hasPassiveCircuitBreakerDisabled:
+		if err := ensureLegacyStateLatestColumns(db); err != nil {
+			return err
+		}
+		return setLegacyMigrationVersion(db, driver, stateVersionAddPassiveCircuitBreakerDisabled)
 	case hasEmptyBehavior && hasFixedHeader:
-		return setMigrationVersion(driver, stateLegacyBaselineVersion)
+		return setLegacyMigrationVersion(db, driver, stateLegacyBaselineVersion)
 	case hasEmptyBehavior && !hasFixedHeader:
-		return setMigrationVersion(driver, stateVersionAddEmptyAccountBehavior)
+		return setLegacyMigrationVersion(db, driver, stateVersionAddEmptyAccountBehavior)
 	case !hasEmptyBehavior && hasFixedHeader:
 		// This mixed state should not happen in normal upgrades. Repair it once.
 		if err := ensureTableColumn(
@@ -134,7 +167,7 @@ func prepareLegacyStateBaseline(db *sql.DB, driver migratedb.Driver) error {
 		); err != nil {
 			return err
 		}
-		return setMigrationVersion(driver, stateLegacyBaselineVersion)
+		return setLegacyMigrationVersion(db, driver, stateLegacyBaselineVersion)
 	default:
 		// No baseline metadata: migrate from base schema.
 		return nil
@@ -152,6 +185,62 @@ func hasMigrationVersion(db *sql.DB, table string) (bool, error) {
 func setMigrationVersion(driver migratedb.Driver, version int) error {
 	if err := driver.SetVersion(version, false); err != nil {
 		return fmt.Errorf("set migration version=%d: %w", version, err)
+	}
+	return nil
+}
+
+func setLegacyMigrationVersion(db *sql.DB, driver migratedb.Driver, version int) error {
+	if err := ensureStateBaseSchema(db); err != nil {
+		return err
+	}
+	return setMigrationVersion(driver, version)
+}
+
+func ensureStateBaseSchema(db *sql.DB) error {
+	schema, err := migrationsFS.ReadFile(stateBaseSchemaMigration)
+	if err != nil {
+		return fmt.Errorf("read state base schema: %w", err)
+	}
+	if _, err := db.Exec(string(schema)); err != nil {
+		return fmt.Errorf("ensure state base schema: %w", err)
+	}
+	return nil
+}
+
+func ensureLegacyStateLatestColumns(db *sql.DB) error {
+	if err := ensureStateBaseSchema(db); err != nil {
+		return err
+	}
+	columns := []struct {
+		table     string
+		column    string
+		columnDDL string
+	}{
+		{
+			table:     "platforms",
+			column:    "exclude_regex_filters_json",
+			columnDDL: `exclude_regex_filters_json TEXT NOT NULL DEFAULT '[]'`,
+		},
+		{
+			table:     "platforms",
+			column:    "priority_tiers_json",
+			columnDDL: `priority_tiers_json TEXT NOT NULL DEFAULT '[]'`,
+		},
+		{
+			table:     "subscriptions",
+			column:    "incremental_alive_nodes",
+			columnDDL: `incremental_alive_nodes INTEGER NOT NULL DEFAULT 0`,
+		},
+		{
+			table:     "platforms",
+			column:    "passive_circuit_breaker_disabled",
+			columnDDL: `passive_circuit_breaker_disabled INTEGER NOT NULL DEFAULT 0`,
+		},
+	}
+	for _, col := range columns {
+		if err := ensureTableColumn(db, col.table, col.column, col.columnDDL); err != nil {
+			return err
+		}
 	}
 	return nil
 }

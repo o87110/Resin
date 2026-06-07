@@ -57,6 +57,7 @@ type Socks5Handler struct {
 	events      EventEmitter
 	metricsSink MetricsEventSink
 	timeout     time.Duration
+	bypass      *TargetBypassMatcher
 
 	allowInsecureSOCKS4 bool
 }
@@ -72,6 +73,7 @@ type Socks5HandlerConfig struct {
 	MetricsSink         MetricsEventSink
 	Timeout             time.Duration
 	AllowInsecureSOCKS4 bool
+	ProxyBypassRules    []string
 }
 
 // NewSocks5Handler creates a new SOCKS5 inbound handler.
@@ -97,6 +99,7 @@ func NewSocks5Handler(cfg Socks5HandlerConfig) *Socks5Handler {
 		events:              ev,
 		metricsSink:         cfg.MetricsSink,
 		timeout:             timeout,
+		bypass:              NewTargetBypassMatcher(cfg.ProxyBypassRules),
 		allowInsecureSOCKS4: cfg.AllowInsecureSOCKS4,
 	}
 }
@@ -171,6 +174,11 @@ func (h *Socks5Handler) ServeConnContext(baseCtx context.Context, conn net.Conn)
 	lifecycle := newSOCKSLifecycle(h.events, clientIP, account, target, "SOCKS5")
 	defer lifecycle.finish()
 
+	if h.bypass != nil && h.bypass.ShouldBypass(target) {
+		h.handleSOCKS5DirectBypass(ctx, conn, target, lifecycle)
+		return
+	}
+
 	connectResult := establishConnectWithFailover(
 		ctx,
 		h.router,
@@ -212,6 +220,40 @@ func (h *Socks5Handler) ServeConnContext(baseCtx context.Context, conn net.Conn)
 	}
 
 	h.relaySOCKSTunnel(ctx, conn, upstreamConn, routed.Route, domain, lifecycle)
+}
+
+func (h *Socks5Handler) handleSOCKS5DirectBypass(
+	ctx context.Context,
+	conn net.Conn,
+	target string,
+	lifecycle *socks5Lifecycle,
+) {
+	prepare := prepareDirectConnectTunnel(ctx, tunnelDeps{metricsSink: h.metricsSink}, target)
+	if prepare.canceled {
+		lifecycle.setNetOK(true)
+		return
+	}
+	if prepare.proxyErr != nil {
+		lifecycle.setProxyError(prepare.proxyErr)
+		lifecycle.setHTTPStatus(prepare.proxyErr.HTTPCode)
+		lifecycle.setUpstreamError(prepare.upstreamStage, prepare.upstreamErr)
+		h.writeSOCKS5FailureAndClose(conn, proxyErrorToSOCKS5Reply(prepare.proxyErr))
+		return
+	}
+	if prepare.session == nil {
+		lifecycle.setProxyError(ErrUpstreamRequestFailed)
+		lifecycle.setHTTPStatus(ErrUpstreamRequestFailed.HTTPCode)
+		h.writeSOCKS5FailureAndClose(conn, socks5RepGeneralFailure)
+		return
+	}
+	if err := h.sendReply(conn, socks5RepSuccess); err != nil {
+		lifecycle.setProxyError(ErrUpstreamRequestFailed)
+		lifecycle.setUpstreamError("socks_client_reply", err)
+		lifecycle.setNetOK(false)
+		prepare.session.upstreamConn.Close()
+		return
+	}
+	h.relayPreparedSOCKSTunnel(ctx, conn, prepare.session, lifecycle)
 }
 
 // ServeConnSOCKS4 handles a single SOCKS4a connection (blocking).
@@ -366,13 +408,6 @@ func (h *Socks5Handler) relaySOCKSTunnel(
 		}
 	})
 
-	// Bind upstream lifecycle to client disconnect.
-	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
-		_ = tunneledUpstreamConn.Close()
-	}()
-
 	session := &preparedTunnel{
 		upstreamConn: tunneledUpstreamConn,
 		recordResult: func(ok bool) {
@@ -381,6 +416,24 @@ func (h *Socks5Handler) relaySOCKSTunnel(
 			}
 		},
 	}
+	h.relayPreparedSOCKSTunnel(ctx, conn, session, lifecycle)
+}
+
+func (h *Socks5Handler) relayPreparedSOCKSTunnel(
+	ctx context.Context,
+	conn net.Conn,
+	session *preparedTunnel,
+	lifecycle *socks5Lifecycle,
+) {
+	// Bind upstream lifecycle to client disconnect.
+	go func() {
+		<-ctx.Done()
+		_ = conn.Close()
+		if session != nil && session.upstreamConn != nil {
+			_ = session.upstreamConn.Close()
+		}
+	}()
+
 	relay := pumpPreparedTunnelReader(conn, conn, session, tunnelPumpOptions{
 		requireBidirectionalTraffic: true,
 		ingressStage:                "socks_upstream_to_client",
