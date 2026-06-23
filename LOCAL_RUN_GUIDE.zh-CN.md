@@ -151,7 +151,7 @@ go run -tags "with_quic with_wireguard with_grpc with_utls" ./cmd/resin
 - `$env:RESIN_ADMIN_TOKEN="admin-123"`
   后台登录密码
 - `$env:RESIN_PROXY_TOKEN="my-token"`
-  代理认证密码
+  全局默认代理认证密码。Platform 未设置自己的代理密码时使用它；Platform 设置了自己的代理密码后，该 Platform 只接受自己的密码，全局密码对该 Platform 不生效。
 - `$env:RESIN_LISTEN_ADDRESS="127.0.0.1"`
   只监听本机
 - `$env:RESIN_PORT="2260"`

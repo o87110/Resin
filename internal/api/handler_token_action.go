@@ -13,7 +13,7 @@ type inheritLeaseRequest struct {
 }
 
 // NewTokenActionHandler returns the handler for token-path actions.
-func NewTokenActionHandler(proxyToken string, cp *service.ControlPlaneService, apiMaxBodyBytes int64) http.Handler {
+func NewTokenActionHandler(_ string, cp *service.ControlPlaneService, apiMaxBodyBytes int64) http.Handler {
 	if cp == nil {
 		return http.NotFoundHandler()
 	}
@@ -21,14 +21,18 @@ func NewTokenActionHandler(proxyToken string, cp *service.ControlPlaneService, a
 	mux := http.NewServeMux()
 	mux.Handle("POST /{token}/api/v1/{platform}/actions/inherit-lease", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := PathParam(r, "token")
-		if proxyToken != "" && token != proxyToken {
-			http.NotFound(w, r)
-			return
-		}
-
 		platformName := strings.TrimSpace(PathParam(r, "platform"))
 		if platformName == "" {
 			writeInvalidArgument(w, "platform: must be non-empty")
+			return
+		}
+		expectedToken, err := cp.EffectiveProxyTokenForPlatformName(platformName)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if expectedToken != "" && token != expectedToken {
+			http.NotFound(w, r)
 			return
 		}
 

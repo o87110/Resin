@@ -398,6 +398,9 @@ func bootstrapTopology(
 		if err := validatePersistedPlatformNamesForV1(dbPlats); err != nil {
 			return fmt.Errorf("validate platform names for V1: %w", err)
 		}
+		if err := validatePersistedPlatformProxyTokensForV1(dbPlats); err != nil {
+			return fmt.Errorf("validate platform proxy tokens for V1: %w", err)
+		}
 	}
 	if err := ensureDefaultPlatform(engine, envCfg, dbPlats); err != nil {
 		return fmt.Errorf("ensure default platform: %w", err)
@@ -428,6 +431,32 @@ func validatePersistedPlatformNamesForV1(platformsInDB []model.Platform) error {
 	if len(invalidPlatformNames) > 0 {
 		return fmt.Errorf(
 			"%d platform(s) are incompatible with RESIN_AUTH_VERSION=V1: %s. Platform name rules: must be non-empty; must not be reserved name; must not contain any of \".:|/\\\\@?#%%~\"; must not contain spaces, tabs, newlines, or carriage returns. Please rename these platforms; you can temporarily start with RESIN_AUTH_VERSION=LEGACY_V0, rename them, then switch back to V1. Migration guide: %s",
+			len(invalidPlatformNames),
+			strings.Join(invalidPlatformNames, ", "),
+			config.AuthMigrationGuideURL,
+		)
+	}
+	return nil
+}
+
+func validatePersistedPlatformProxyTokensForV1(platformsInDB []model.Platform) error {
+	var invalidPlatformNames []string
+	for _, p := range platformsInDB {
+		if p.ProxyToken == "" {
+			continue
+		}
+		if p.ProxyToken == "api" || p.ProxyToken == "healthz" || p.ProxyToken == "ui" {
+			invalidPlatformNames = append(invalidPlatformNames, fmt.Sprintf("%q", p.Name))
+			continue
+		}
+		if err := config.ValidateProxyTokenForV1(p.ProxyToken); err != nil {
+			invalidPlatformNames = append(invalidPlatformNames, fmt.Sprintf("%q", p.Name))
+		}
+	}
+
+	if len(invalidPlatformNames) > 0 {
+		return fmt.Errorf(
+			"%d platform proxy token(s) are incompatible with RESIN_AUTH_VERSION=V1: %s. Proxy token rules: must be empty or V1-compatible; must not be reserved keyword api, healthz, ui; must not contain any of \".:|/\\\\@?#%%~\"; must not contain spaces, tabs, newlines, or carriage returns. Please update these platform proxy tokens; you can temporarily start with RESIN_AUTH_VERSION=LEGACY_V0, update them, then switch back to V1. Migration guide: %s",
 			len(invalidPlatformNames),
 			strings.Join(invalidPlatformNames, ", "),
 			config.AuthMigrationGuideURL,

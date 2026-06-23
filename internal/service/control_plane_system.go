@@ -100,6 +100,7 @@ var platformPatchAllowedFields = map[string]bool{
 	"reverse_proxy_empty_account_behavior": true,
 	"reverse_proxy_fixed_account_header":   true,
 	"allocation_policy":                    true,
+	"proxy_token":                          true,
 	"passive_circuit_breaker_disabled":     true,
 }
 

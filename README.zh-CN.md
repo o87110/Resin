@@ -226,6 +226,7 @@ curl http://127.0.0.1:2260/my-token/MyPlatform/https/api.ipify.org
 当 `RESIN_AUTH_VERSION=V1` 时，认证身份格式为：`Platform.Account:RESIN_PROXY_TOKEN`。  
 
 > 如需 V0 旧格式，可设置 `RESIN_AUTH_VERSION=LEGACY_V0`，继续使用 `RESIN_PROXY_TOKEN:Platform:Account`。  
+> `RESIN_PROXY_TOKEN` 是全局默认代理密码。每个 Platform 可在管理页面设置自己的“平台代理密码”；一旦设置，该 Platform 只接受自己的密码，全局密码对该 Platform 不再生效。未设置平台代理密码时继续使用全局默认密码。
 
 HTTP Proxy 直接将身份信息写入 Proxy Auth：
 
@@ -250,6 +251,8 @@ curl -x socks5h://127.0.0.1:2260 \
 #### 方式二：反向代理接入（URL 携带 Account，适合简单使用/手动调试）
 你可以通过替换业务的 BaseURL 为 Resin 反代地址，将请求直接发给 Resin。
 URL 格式进阶为：`http://部署IP:2260/密码/平台.账号/协议/目标地址`：
+
+如果目标 Platform 设置了平台代理密码，URL 第一段的 `密码` 必须使用该 Platform 的密码；否则使用全局 `RESIN_PROXY_TOKEN`。
 
 ```bash
 # 例如让 user_tom 访问 https 协议的 cloudflare.com：

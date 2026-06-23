@@ -26,6 +26,7 @@ func TestBuildFromModel_Success(t *testing.T) {
 		ReverseProxyEmptyAccountBehavior: "FIXED_HEADER",
 		ReverseProxyFixedAccountHeader:   "x-account-id",
 		AllocationPolicy:                 "PREFER_LOW_LATENCY",
+		ProxyToken:                       "platform-secret",
 		PassiveCircuitBreakerDisabled:    true,
 	}
 
@@ -62,6 +63,9 @@ func TestBuildFromModel_Success(t *testing.T) {
 	}
 	if !plat.PassiveCircuitBreakerDisabled {
 		t.Fatal("passive circuit breaker flag mismatch: got false want true")
+	}
+	if plat.ProxyToken != "platform-secret" {
+		t.Fatalf("proxy token mismatch: got %q want %q", plat.ProxyToken, "platform-secret")
 	}
 	if len(plat.RegexFilters) != 1 || !plat.RegexFilters[0].MatchString("us-node") {
 		t.Fatalf("regex filters not compiled as expected: %+v", plat.RegexFilters)

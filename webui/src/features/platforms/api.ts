@@ -26,6 +26,8 @@ type ApiPlatform = Omit<Platform, "regex_filters" | "exclude_regex_filters" | "r
   reverse_proxy_miss_action?: Platform["reverse_proxy_miss_action"] | null;
   reverse_proxy_empty_account_behavior?: Platform["reverse_proxy_empty_account_behavior"] | null;
   reverse_proxy_fixed_account_header?: string | null;
+  proxy_token?: string | null;
+  proxy_token_set?: boolean | null;
   passive_circuit_breaker_disabled?: boolean | null;
 };
 
@@ -118,6 +120,8 @@ function normalizePlatform(raw: ApiPlatform): Platform {
         : "RANDOM",
     reverse_proxy_fixed_account_header:
       typeof raw.reverse_proxy_fixed_account_header === "string" ? raw.reverse_proxy_fixed_account_header : "",
+    proxy_token: typeof raw.proxy_token === "string" ? raw.proxy_token : "",
+    proxy_token_set: typeof raw.proxy_token_set === "boolean" ? raw.proxy_token_set : false,
     passive_circuit_breaker_disabled:
       typeof raw.passive_circuit_breaker_disabled === "boolean" ? raw.passive_circuit_breaker_disabled : false,
   };

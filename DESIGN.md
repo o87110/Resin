@@ -63,15 +63,18 @@
 4. HTTP 正向代理：
    * `V1` 格式：`Proxy-Authorization: Basic Platform.Account:PROXY_TOKEN`（user=Platform.Account，pass=PROXY_TOKEN）；解析时先按最右侧 `:` 切 Token，再对左侧身份串按第一个出现的 `.` 或 `:` 切 `Platform` 与 `Account`。
    * `LEGACY_V0` 格式：`Proxy-Authorization: Basic PROXY_TOKEN:Platform:Account`（user=PROXY_TOKEN，pass=Platform:Account）；`pass` 按第一个 `:` 切 `Platform` 与 `Account`。
+   * Token 校验按 Platform 生效：若 Platform 设置了 `proxy_token`，则仅接受该 Platform 的 token；若未设置，则使用全局 `RESIN_PROXY_TOKEN`。当 Platform 为空时按 Default 平台选择 token。
    * `LEGACY_V0` 模式下禁用 V1 新格式；`V1` 模式下禁用 `PROXY_TOKEN:Platform:Account` 旧格式（`RESIN_PROXY_TOKEN` 为空时仅保留有限兼容解析用于迁移）。
 5. SOCKS5 正向代理：
    * 仅在 `V1` 模式启用；`LEGACY_V0` 下 SOCKS5 方法协商直接返回 `NO ACCEPTABLE METHODS (0xFF)`。
    * 仅支持 SOCKS5 `CONNECT`；成功后进入原始双向 TCP 隧道。
    * `RESIN_PROXY_TOKEN` 非空时，仅接受 RFC1929 用户名密码认证（method `0x02`）：`username=<Platform.Account|Platform:Account>`，`password=<PROXY_TOKEN>`。
-   * `RESIN_PROXY_TOKEN` 为空时，允许 `NO AUTH (0x00)`；若客户端同时提供 RFC1929 用户名密码认证，服务端优先选择该方法以提取 `Platform/Account` 身份，此时密码不做校验。
+   * `RESIN_PROXY_TOKEN` 为空时，允许 `NO AUTH (0x00)`；若客户端同时提供 RFC1929 用户名密码认证，服务端优先选择该方法以提取 `Platform/Account` 身份。命中平台代理 `proxy_token` 时按平台密码校验，否则密码不做校验。
+   * 若 Default 平台设置了 `proxy_token`，即使全局 `RESIN_PROXY_TOKEN` 为空，SOCKS5 也会要求用户名密码认证；其他平台代理 token 在用户名解析后校验。
 6. 反向代理：
    * `V1` 路径：`/PROXY_TOKEN/Platform.Account/protocol/host/path?query`；身份段按第一个出现的 `.` 或 `:` 切分。
    * `LEGACY_V0` 路径：`/PROXY_TOKEN/Platform:Account/protocol/host/path?query`；身份段按第一个 `:` 切分。
+   * 反向代理先解析身份段中的 Platform，再按 Platform 专属 token 或全局 `RESIN_PROXY_TOKEN` 校验路径第一段的 `PROXY_TOKEN`。
    * `LEGACY_V0` 模式下禁用 V1 身份段解析策略（例如纯 `Platform` 身份段在 `LEGACY_V0` 直接视为路径解析错误）。
    * URL 身份段（`Platform.Account` / `Platform:Account`）接口定位为“简单使用 / 手动调试”；正式集成推荐通过请求头 `X-Resin-Account` 提供 Account。`X-Resin-Account` 的优先级高于 URL 身份段的 Account。
 7. Platform 名称在创建/更新时先 trim，再校验：非空、全局唯一、不可命中保留字（`Default`/`api`），且不得包含 `.:|/\@?#%~` 与空格、tab、换行、回车。
@@ -589,7 +592,7 @@ Resin 项目中所有的数据库都设计为单写，不会有多进程写入�
 ### SQLite 数据模型
 #### state.db
 * system_config(config_json, version, updated_at_ns)
-* platforms(id PK, name UNIQUE, sticky_ttl_ns, regex_filters_json, exclude_regex_filters_json, region_filters_json, priority_tiers_json, reverse_proxy_miss_action, reverse_proxy_empty_account_behavior, reverse_proxy_fixed_account_header, allocation_policy, passive_circuit_breaker_disabled, updated_at_ns)
+* platforms(id PK, name UNIQUE, sticky_ttl_ns, regex_filters_json, exclude_regex_filters_json, region_filters_json, priority_tiers_json, reverse_proxy_miss_action, reverse_proxy_empty_account_behavior, reverse_proxy_fixed_account_header, allocation_policy, proxy_token, passive_circuit_breaker_disabled, updated_at_ns)
 * subscriptions(id PK, name, source_type, url, content, update_interval_ns, enabled, ephemeral, incremental_alive_nodes, ephemeral_node_evict_delay_ns, created_at_ns, updated_at_ns)
 * account_header_rules(url_prefix PK, headers_json, updated_at_ns)
 
@@ -1107,10 +1110,11 @@ Resin 需要做实事与历史的统计数据，用于 Dashboard 展示。
 **GET** `/system/config/env`
 
 返回启动时解析的环境变量配置快照（不受运行时 `PATCH /system/config` 影响），并包含以下安全状态字段：
+* `proxy_token`：全局代理密码明文，用于控制面查看与复制。
 * `admin_token_set` / `proxy_token_set`：Token 是否已配置为非空。
 * `admin_token_weak` / `proxy_token_weak`：Token 是否为弱口令。
 
-说明：该接口不会返回 `RESIN_ADMIN_TOKEN` / `RESIN_PROXY_TOKEN` 明文。
+说明：该接口不会返回 `RESIN_ADMIN_TOKEN` 明文。
 
 #### 更新全局配置
 
@@ -1187,6 +1191,7 @@ Body：
   "reverse_proxy_empty_account_behavior": "ACCOUNT_HEADER_RULE",
   "reverse_proxy_fixed_account_header": "Authorization\nX-Account-Id",
   "allocation_policy": "BALANCED",
+  "proxy_token": "platform-secret",
   "passive_circuit_breaker_disabled": false
 }
 ```
@@ -1194,9 +1199,9 @@ Body：
 字段要求：
 
 * 必填字段：`name`
-* 可选字段：`sticky_ttl`、`regex_filters`、`exclude_regex_filters`、`region_filters`、`priority_tiers`、`reverse_proxy_miss_action`、`reverse_proxy_empty_account_behavior`、`reverse_proxy_fixed_account_header`、`allocation_policy`、`passive_circuit_breaker_disabled`
+* 可选字段：`sticky_ttl`、`regex_filters`、`exclude_regex_filters`、`region_filters`、`priority_tiers`、`reverse_proxy_miss_action`、`reverse_proxy_empty_account_behavior`、`reverse_proxy_fixed_account_header`、`allocation_policy`、`proxy_token`、`passive_circuit_breaker_disabled`
 * 不可传字段：`id`、`updated_at`、`routable_node_count`
-* 省略可选字段时，平台策略字段使用当前环境变量默认平台设置（`RESIN_DEFAULT_PLATFORM_*`）对应值；`passive_circuit_breaker_disabled` 默认 `false`
+* 省略可选字段时，平台策略字段使用当前环境变量默认平台设置（`RESIN_DEFAULT_PLATFORM_*`）对应值；`proxy_token` 默认为空并继承全局代理密码；`passive_circuit_breaker_disabled` 默认 `false`
 
 关键校验：
 
@@ -1206,6 +1211,7 @@ Body：
 * `exclude_regex_filters`：每项可被 regexp 编译；同一个候选标签命中任意规则即排除。
 * `region_filters`：每项为 ISO 3166-1 alpha-2 小写代码。
 * 枚举字段：`reverse_proxy_miss_action` 仅 `TREAT_AS_EMPTY|REJECT`；`reverse_proxy_empty_account_behavior` 仅 `RANDOM|FIXED_HEADER|ACCOUNT_HEADER_RULE`；`allocation_policy` 仅 `BALANCED|PREFER_LOW_LATENCY|PREFER_IDLE_IP`。
+* `proxy_token`：空字符串表示继承全局 `RESIN_PROXY_TOKEN`；非空时按当前 `RESIN_AUTH_VERSION` 的代理密码规则校验，且不能为保留值 `api|healthz|ui`。
 * `passive_circuit_breaker_disabled`：布尔值。设为 `true` 后，此 Platform 的用户代理请求失败不会增加节点熔断计数；主动探测不受影响。成功请求仍会清除节点连续失败计数并可恢复熔断节点。
 * 组合约束：当 `reverse_proxy_empty_account_behavior=FIXED_HEADER` 时，`reverse_proxy_fixed_account_header` 必填；其值支持多行，每行一个合法 HTTP Header 字段名（会按顺序尝试提取）。
 
@@ -1235,7 +1241,7 @@ Body（partial patch 示例）：
 字段要求：
 
 * 必填字段：无
-* 可改字段：`name`、`sticky_ttl`、`regex_filters`、`exclude_regex_filters`、`region_filters`、`priority_tiers`、`reverse_proxy_miss_action`、`reverse_proxy_empty_account_behavior`、`reverse_proxy_fixed_account_header`、`allocation_policy`、`passive_circuit_breaker_disabled`
+* 可改字段：`name`、`sticky_ttl`、`regex_filters`、`exclude_regex_filters`、`region_filters`、`priority_tiers`、`reverse_proxy_miss_action`、`reverse_proxy_empty_account_behavior`、`reverse_proxy_fixed_account_header`、`allocation_policy`、`proxy_token`、`passive_circuit_breaker_disabled`
 * 不可改字段：`id`、`updated_at`、`routable_node_count`
 
 关键校验：与“创建平台”一致。
@@ -1825,7 +1831,7 @@ Query（可选）：
 ### Proxy Token Actions（数据面运维）
 
 说明：以下接口不使用 `Authorization: Bearer` 控制面鉴权，而是通过路径中的 `proxy_token` 鉴权。  
-当 `RESIN_PROXY_TOKEN` 为空时，该接口仍可用：`proxy_token` 路径段不做值校验（例如 `/any-dummy-token/api/v1/...` 或 `//api/v1/...` 都可命中该接口）。
+`proxy_token` 按 `{platform_name}` 对应 Platform 的有效代理密码校验：若该 Platform 设置了 `proxy_token`，必须使用平台代理密码；若未设置，则使用全局 `RESIN_PROXY_TOKEN`。当全局 `RESIN_PROXY_TOKEN` 为空且目标 Platform 未设置 `proxy_token` 时，`proxy_token` 路径段不做值校验（例如 `/any-dummy-token/api/v1/...` 或 `//api/v1/...` 都可命中该接口）。
 
 #### 继承租约（Action）
 
@@ -2319,10 +2325,10 @@ GeoIP 与订阅的下载都有错误重试的需求。
   * `LEGACY_V0`：兼容旧认证格式，禁用 V1 新格式解析，并禁用 SOCKS5 正向代理入口。
   * `V1`：启用新认证格式与 SOCKS5 正向代理入口，并在启动期执行 V1 兼容性校验（`RESIN_PROXY_TOKEN` 与历史 Platform 名称）。
 * `RESIN_ADMIN_TOKEN`：访问 WebAPI 的认证 Token。环境变量必须定义；允许为空字符串。为空时关闭控制面鉴权。
-* `RESIN_PROXY_TOKEN`：访问代理的认证 Token。环境变量必须定义；允许为空字符串。为空时关闭 HTTP 正向代理 / 反向代理鉴权，并使 SOCKS5 允许 `NO AUTH`；非空时不能取保留值 `api`、`healthz`、`ui`。
+* `RESIN_PROXY_TOKEN`：访问代理的认证 Token。环境变量必须定义；允许为空字符串。为空时关闭全局默认鉴权，并使 SOCKS5 允许 `NO AUTH`；若 Platform 设置了 `proxy_token`，仍按平台代理密码鉴权。非空时不能取保留值 `api`、`healthz`、`ui`。
   * `LEGACY_V0`：非空时不能包含 `:` 或 `@`。
   * `V1`：非空时不能包含 `.:|/\@?#%~`，且不能包含空格、tab、换行、回车。
-  * 对 SOCKS5 而言：当 Token 非空时，RFC1929 密码必须等于 `RESIN_PROXY_TOKEN`；当 Token 为空时，仍可通过 RFC1929 的 `username` 字段传递 `Platform/Account` 身份。
+  * 对 SOCKS5 而言：当 Token 非空时，RFC1929 密码必须等于有效代理密码；当 Token 为空时，仍可通过 RFC1929 的 `username` 字段传递 `Platform/Account` 身份；若身份命中设置了 `proxy_token` 的 Platform，则密码必须等于该 Platform 的代理密码。
 * 当 Token 非空但强度较弱时，WebUI 首页会显示安全告警条幅（不阻止启动）。
 
 数据统计设置：

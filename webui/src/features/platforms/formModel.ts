@@ -82,6 +82,8 @@ export const platformFormSchema = z.object({
   reverse_proxy_empty_account_behavior: z.enum(emptyAccountBehaviors),
   reverse_proxy_fixed_account_header: z.string().optional(),
   allocation_policy: z.enum(allocationPolicies),
+  proxy_token: z.string().optional(),
+  clear_proxy_token: z.boolean(),
   passive_circuit_breaker_disabled: z.boolean(),
 }).superRefine((value, ctx) => {
   if (
@@ -109,6 +111,8 @@ export const defaultPlatformFormValues: PlatformFormValues = {
   reverse_proxy_empty_account_behavior: "RANDOM",
   reverse_proxy_fixed_account_header: "Authorization",
   allocation_policy: "BALANCED",
+  proxy_token: "",
+  clear_proxy_token: false,
   passive_circuit_breaker_disabled: false,
 };
 
@@ -129,6 +133,8 @@ export function platformToFormValues(platform: Platform): PlatformFormValues {
     reverse_proxy_empty_account_behavior: platform.reverse_proxy_empty_account_behavior,
     reverse_proxy_fixed_account_header: platform.reverse_proxy_fixed_account_header,
     allocation_policy: platform.allocation_policy,
+    proxy_token: platform.proxy_token,
+    clear_proxy_token: false,
     passive_circuit_breaker_disabled: platform.passive_circuit_breaker_disabled,
   };
 }
@@ -149,17 +155,29 @@ function toPlatformPayloadBase(values: PlatformFormValues) {
 }
 
 export function toPlatformCreateInput(values: PlatformFormValues): PlatformCreateInput {
-  return {
+  const payload: PlatformCreateInput = {
     ...toPlatformPayloadBase(values),
     sticky_ttl: values.sticky_ttl?.trim() || undefined,
   };
+  const proxyToken = values.proxy_token ?? "";
+  if (proxyToken) {
+    payload.proxy_token = proxyToken;
+  }
+  return payload;
 }
 
 export function toPlatformUpdateInput(values: PlatformFormValues): PlatformUpdateInput {
-  return {
+  const payload: PlatformUpdateInput = {
     ...toPlatformPayloadBase(values),
     sticky_ttl: values.sticky_ttl?.trim() || "",
   };
+  const proxyToken = values.proxy_token ?? "";
+  if (values.clear_proxy_token) {
+    payload.proxy_token = "";
+  } else if (proxyToken) {
+    payload.proxy_token = proxyToken;
+  }
+  return payload;
 }
 
 export function toPlatformPriorityTierPreviewSpec(values: PlatformFormValues): PlatformPriorityTierPreviewSpec {

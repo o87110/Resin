@@ -13,6 +13,7 @@ Resin 是一个外部代理池，支持正向代理与反向代理两种接入�
 
 **通用参数与账号约束：**
 * 引入 `resin_url` 与 `resin_platform_name` 配置。`resin_url` 包含了代理基础地址与 Token，例如：`http://127.0.0.1:2260/my-token`。
+* `resin_url` 中的 Token 必须与 `resin_platform_name` 对应：如果 Resin 里该 Platform 设置了“平台代理密码”，这里应填写平台代理密码；如果未设置，则填写全局 `RESIN_PROXY_TOKEN`。
 * 该项目中任何涉及具体账号的网络请求，都必须走 Resin 代理。
 * `Platform` 字段的值必须使用配置的 `resin_platform_name`。
 * `Account` 字段是可以区分账号的标识，包括但不限于账号 ID、账号邮箱、唯一用户名、账号稳定 Token 等。**同一个账号的标识一定要稳定**。不能一会使用该账号的 Email 一会使用该账号的 Token，Resin 会把两个不同的标识符识别成两个不同的网络身份。

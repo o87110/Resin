@@ -545,6 +545,69 @@ func TestBootstrapTopology_V1RejectsAllPersistedInvalidPlatformNames(t *testing.
 	}
 }
 
+func TestBootstrapTopology_V1RejectsPersistedInvalidPlatformProxyTokens(t *testing.T) {
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	cacheDir := filepath.Join(root, "cache")
+
+	engine, closer, err := state.PersistenceBootstrap(stateDir, cacheDir)
+	if err != nil {
+		t.Fatalf("PersistenceBootstrap: %v", err)
+	}
+	t.Cleanup(func() { _ = closer.Close() })
+
+	now := time.Now().UnixNano()
+	for _, p := range []model.Platform{
+		{
+			ID:                     "plat-1",
+			Name:                   "TokenDotPlatform",
+			StickyTTLNs:            int64(time.Hour),
+			RegexFilters:           []string{},
+			RegionFilters:          []string{},
+			ReverseProxyMissAction: "TREAT_AS_EMPTY",
+			AllocationPolicy:       "BALANCED",
+			ProxyToken:             "token.with.dot",
+			UpdatedAtNs:            now,
+		},
+		{
+			ID:                     "plat-2",
+			Name:                   "TokenSpacePlatform",
+			StickyTTLNs:            int64(time.Hour),
+			RegexFilters:           []string{},
+			RegionFilters:          []string{},
+			ReverseProxyMissAction: "TREAT_AS_EMPTY",
+			AllocationPolicy:       "BALANCED",
+			ProxyToken:             "token with space",
+			UpdatedAtNs:            now,
+		},
+	} {
+		if err := engine.UpsertPlatform(p); err != nil {
+			t.Fatalf("UpsertPlatform(%s): %v", p.ID, err)
+		}
+	}
+
+	subManager, pool := newBootstrapTestRuntime(config.NewDefaultRuntimeConfig())
+	envCfg := newDefaultPlatformEnvConfig()
+	envCfg.AuthVersion = config.AuthVersionV1
+
+	err = bootstrapTopology(engine, subManager, pool, envCfg)
+	if err == nil {
+		t.Fatal("expected bootstrapTopology to fail when V1 detects invalid persisted platform proxy tokens")
+	}
+	if !strings.Contains(err.Error(), "2 platform proxy token(s) are incompatible with RESIN_AUTH_VERSION=V1") {
+		t.Fatalf("unexpected error summary: %v", err)
+	}
+	if !strings.Contains(err.Error(), "\"TokenDotPlatform\"") || !strings.Contains(err.Error(), "\"TokenSpacePlatform\"") {
+		t.Fatalf("expected invalid platform names in error, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "token.with.dot") || strings.Contains(err.Error(), "token with space") {
+		t.Fatalf("error should not include proxy token values, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), config.AuthMigrationGuideURL) {
+		t.Fatalf("expected migration guide link in error, got: %v", err)
+	}
+}
+
 func TestBootstrapNodes_MissingDynamicDefaultsCircuitOpen(t *testing.T) {
 	engine, closer, err := state.PersistenceBootstrap(t.TempDir(), t.TempDir())
 	if err != nil {

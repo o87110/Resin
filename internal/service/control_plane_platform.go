@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Resinat/Resin/internal/config"
 	"github.com/Resinat/Resin/internal/model"
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/platform"
@@ -34,6 +35,8 @@ type PlatformResponse struct {
 	ReverseProxyEmptyAccountBehavior string                       `json:"reverse_proxy_empty_account_behavior"`
 	ReverseProxyFixedAccountHeader   string                       `json:"reverse_proxy_fixed_account_header"`
 	AllocationPolicy                 string                       `json:"allocation_policy"`
+	ProxyToken                       string                       `json:"proxy_token"`
+	ProxyTokenSet                    bool                         `json:"proxy_token_set"`
 	PassiveCircuitBreakerDisabled    bool                         `json:"passive_circuit_breaker_disabled"`
 	UpdatedAt                        string                       `json:"updated_at"`
 }
@@ -54,9 +57,17 @@ func platformToResponse(p model.Platform) PlatformResponse {
 		ReverseProxyEmptyAccountBehavior: behavior,
 		ReverseProxyFixedAccountHeader:   fixedHeader,
 		AllocationPolicy:                 p.AllocationPolicy,
+		ProxyToken:                       p.ProxyToken,
+		ProxyTokenSet:                    p.ProxyToken != "",
 		PassiveCircuitBreakerDisabled:    p.PassiveCircuitBreakerDisabled,
 		UpdatedAt:                        time.Unix(0, p.UpdatedAtNs).UTC().Format(time.RFC3339Nano),
 	}
+}
+
+func platformToListResponse(p model.Platform) PlatformResponse {
+	resp := platformToResponse(p)
+	resp.ProxyToken = ""
+	return resp
 }
 
 func (s *ControlPlaneService) withRoutableNodeCount(resp PlatformResponse) PlatformResponse {
@@ -82,6 +93,7 @@ type platformConfig struct {
 	ReverseProxyEmptyAccountBehavior string
 	ReverseProxyFixedAccountHeader   string
 	AllocationPolicy                 string
+	ProxyToken                       string
 	PassiveCircuitBreakerDisabled    bool
 }
 
@@ -116,6 +128,7 @@ func (s *ControlPlaneService) defaultPlatformConfig(name string) platformConfig 
 			s.EnvCfg.DefaultPlatformReverseProxyFixedAccountHeader,
 		),
 		AllocationPolicy: s.EnvCfg.DefaultPlatformAllocationPolicy,
+		ProxyToken:       "",
 	}
 }
 
@@ -131,6 +144,7 @@ func platformConfigFromModel(mp model.Platform) platformConfig {
 		ReverseProxyEmptyAccountBehavior: normalizePlatformEmptyAccountBehavior(mp.ReverseProxyEmptyAccountBehavior),
 		ReverseProxyFixedAccountHeader:   normalizeHeaderFieldName(mp.ReverseProxyFixedAccountHeader),
 		AllocationPolicy:                 mp.AllocationPolicy,
+		ProxyToken:                       mp.ProxyToken,
 		PassiveCircuitBreakerDisabled:    mp.PassiveCircuitBreakerDisabled,
 	}
 }
@@ -148,6 +162,7 @@ func (cfg platformConfig) toModel(id string, updatedAtNs int64) model.Platform {
 		ReverseProxyEmptyAccountBehavior: cfg.ReverseProxyEmptyAccountBehavior,
 		ReverseProxyFixedAccountHeader:   cfg.ReverseProxyFixedAccountHeader,
 		AllocationPolicy:                 cfg.AllocationPolicy,
+		ProxyToken:                       cfg.ProxyToken,
 		PassiveCircuitBreakerDisabled:    cfg.PassiveCircuitBreakerDisabled,
 		UpdatedAtNs:                      updatedAtNs,
 	}
@@ -166,7 +181,7 @@ func (cfg platformConfig) toRuntime(id string) (*platform.Platform, error) {
 	if err != nil {
 		return nil, err
 	}
-	return platform.NewConfiguredPlatform(
+	plat := platform.NewConfiguredPlatform(
 		id,
 		cfg.Name,
 		compiledRegexFilters,
@@ -179,7 +194,9 @@ func (cfg platformConfig) toRuntime(id string) (*platform.Platform, error) {
 		cfg.ReverseProxyFixedAccountHeader,
 		cfg.AllocationPolicy,
 		cfg.PassiveCircuitBreakerDisabled,
-	), nil
+	)
+	plat.ProxyToken = cfg.ProxyToken
+	return plat, nil
 }
 
 func validatePlatformMissAction(raw string) *ServiceError {
@@ -246,6 +263,30 @@ func validatePlatformAllocationPolicy(raw string) *ServiceError {
 	))
 }
 
+func validatePlatformProxyToken(raw string, authVersion config.AuthVersion) *ServiceError {
+	if raw == "" {
+		return nil
+	}
+	if raw == "api" || raw == "healthz" || raw == "ui" {
+		return invalidArg("proxy_token: must not be reserved keyword: api, healthz, ui")
+	}
+	switch config.NormalizeAuthVersion(string(authVersion)) {
+	case config.AuthVersionV1:
+		if err := config.ValidateProxyTokenForV1(raw); err != nil {
+			return invalidArg("proxy_token: " + err.Error())
+		}
+	case config.AuthVersionLegacyV0, "":
+		if strings.Contains(raw, ":") || strings.Contains(raw, "@") {
+			return invalidArg("proxy_token: must not contain ':' or '@'")
+		}
+	default:
+		if strings.Contains(raw, ":") || strings.Contains(raw, "@") {
+			return invalidArg("proxy_token: must not contain ':' or '@'")
+		}
+	}
+	return nil
+}
+
 func validatePlatformPriorityTiers(tiers []model.PlatformPriorityTier) *ServiceError {
 	if err := platform.ValidatePriorityTiers(tiers); err != nil {
 		return invalidArg(err.Error())
@@ -304,6 +345,13 @@ func (s *ControlPlaneService) compileAndUpsertPlatform(id string, cfg platformCo
 	if err := platform.ValidatePlatformName(cfg.Name); err != nil {
 		return model.Platform{}, nil, invalidArg("name: " + err.Error())
 	}
+	authVersion := config.AuthVersionLegacyV0
+	if s != nil && s.EnvCfg != nil {
+		authVersion = s.EnvCfg.AuthVersion
+	}
+	if err := validatePlatformProxyToken(cfg.ProxyToken, authVersion); err != nil {
+		return model.Platform{}, nil, err
+	}
 
 	plat, err := cfg.toRuntime(id)
 	if err != nil {
@@ -330,9 +378,32 @@ func (s *ControlPlaneService) ListPlatforms() ([]PlatformResponse, error) {
 	}
 	resp := make([]PlatformResponse, len(platforms))
 	for i, p := range platforms {
-		resp[i] = s.withRoutableNodeCount(platformToResponse(p))
+		resp[i] = s.withRoutableNodeCount(platformToListResponse(p))
 	}
 	return resp, nil
+}
+
+// EffectiveProxyTokenForPlatformName returns the token required for token-path actions.
+func (s *ControlPlaneService) EffectiveProxyTokenForPlatformName(platformName string) (string, error) {
+	platformName = strings.TrimSpace(platformName)
+	if platformName == "" {
+		return "", invalidArg("platform: must be non-empty")
+	}
+	if s == nil || s.Pool == nil {
+		return "", internal("platform lookup unavailable", errors.New("platform pool is unavailable"))
+	}
+
+	plat, ok := s.Pool.GetPlatformByName(platformName)
+	if !ok || plat == nil {
+		return "", notFound("platform not found")
+	}
+	if plat.ProxyToken != "" {
+		return plat.ProxyToken, nil
+	}
+	if s.EnvCfg == nil {
+		return "", nil
+	}
+	return s.EnvCfg.ProxyToken, nil
 }
 
 func (s *ControlPlaneService) getPlatformModel(id string) (*model.Platform, error) {
@@ -368,6 +439,7 @@ type CreatePlatformRequest struct {
 	ReverseProxyEmptyAccountBehavior *string                      `json:"reverse_proxy_empty_account_behavior"`
 	ReverseProxyFixedAccountHeader   *string                      `json:"reverse_proxy_fixed_account_header"`
 	AllocationPolicy                 *string                      `json:"allocation_policy"`
+	ProxyToken                       *string                      `json:"proxy_token"`
 	PassiveCircuitBreakerDisabled    *bool                        `json:"passive_circuit_breaker_disabled"`
 }
 
@@ -428,6 +500,9 @@ func (s *ControlPlaneService) CreatePlatform(req CreatePlatformRequest) (*Platfo
 		if err := setPlatformAllocationPolicy(&cfg, *req.AllocationPolicy); err != nil {
 			return nil, err
 		}
+	}
+	if req.ProxyToken != nil {
+		cfg.ProxyToken = *req.ProxyToken
 	}
 	if req.PassiveCircuitBreakerDisabled != nil {
 		cfg.PassiveCircuitBreakerDisabled = *req.PassiveCircuitBreakerDisabled
@@ -553,6 +628,11 @@ func (s *ControlPlaneService) UpdatePlatform(id string, patchJSON json.RawMessag
 		if err := setPlatformAllocationPolicy(&cfg, ap); err != nil {
 			return nil, err
 		}
+	}
+	if proxyToken, ok, err := patch.optionalString("proxy_token"); err != nil {
+		return nil, err
+	} else if ok {
+		cfg.ProxyToken = proxyToken
 	}
 	if disabled, ok, err := patch.optionalBool("passive_circuit_breaker_disabled"); err != nil {
 		return nil, err

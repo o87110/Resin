@@ -81,6 +81,18 @@ const EXACT_ZH_TO_EN: Record<string, string> = {
   "平台": "Platform",
   "账号": "Account",
   "代理": "Proxy",
+  "代理密码": "Proxy Password",
+  "全局代理密码": "Global Proxy Password",
+  "平台代理密码": "Platform Proxy Password",
+  "平台代理密码（可选）": "Platform Proxy Password (Optional)",
+  "留空则使用全局代理密码": "Leave blank to use the global proxy password",
+  "已设置，留空不修改": "Configured; leave blank to keep unchanged",
+  "清除平台代理密码": "Clear Platform Proxy Password",
+  "查看密码": "Show Password",
+  "隐藏密码": "Hide Password",
+  "专属": "Dedicated",
+  "全局": "Global",
+  "未配置": "Not configured",
   "代理类型": "Proxy Type",
   "网络": "Network",
   "网络状态": "Network Status",
@@ -361,7 +373,8 @@ const EXACT_ZH_TO_EN: Record<string, string> = {
   "刚刚": "Just now",
   "0 秒": "0s",
   "RESIN_ADMIN_TOKEN 为空，控制面 API 免认证": "RESIN_ADMIN_TOKEN is empty, control-plane API is unauthenticated",
-  "RESIN_PROXY_TOKEN 为空，正/反向代理免认证": "RESIN_PROXY_TOKEN is empty, forward/reverse proxy is unauthenticated",
+  "RESIN_PROXY_TOKEN 为空，未设置平台代理密码的平台免认证":
+    "RESIN_PROXY_TOKEN is empty; platforms without a platform proxy password are unauthenticated",
   "RESIN_ADMIN_TOKEN 强度较弱，建议更换为更高熵随机令牌":
     "RESIN_ADMIN_TOKEN is weak, use a higher-entropy random token",
   "RESIN_PROXY_TOKEN 强度较弱，建议更换为更高熵随机令牌":

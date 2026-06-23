@@ -194,6 +194,23 @@ func TestSocks5Handler_ReadMethodSelection_RejectsMissingUserPassWhenTokenConfig
 	}
 }
 
+func TestSocks5Handler_ReadMethodSelection_RejectsMissingUserPassWhenDefaultPlatformTokenConfigured(t *testing.T) {
+	handler := &Socks5Handler{
+		authVer:  config.AuthVersionV1,
+		platLook: newMockPlatformLookup(mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, "default-token")),
+	}
+
+	method, err := handler.readMethodSelection(bytes.NewReader([]byte{
+		socks5Version, 0x01, socks5AuthNone,
+	}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if method != 0xFF {
+		t.Fatalf("method: got 0x%02x, want 0xFF", method)
+	}
+}
+
 func TestSocks5Handler_Authenticate_V1UsesHTTPStyleCredentials(t *testing.T) {
 	handler := &Socks5Handler{token: "tok", authVer: config.AuthVersionV1}
 	rw := bytes.NewBuffer(socks5UserPassPayload("plat.user", "tok"))
@@ -207,6 +224,71 @@ func TestSocks5Handler_Authenticate_V1UsesHTTPStyleCredentials(t *testing.T) {
 	}
 	if got := rw.Bytes(); !bytes.Equal(got, []byte{0x01, 0x00}) {
 		t.Fatalf("auth reply: got %v, want %v", got, []byte{0x01, 0x00})
+	}
+}
+
+func TestSocks5Handler_Authenticate_V1PlatformTokenOverridesGlobal(t *testing.T) {
+	handler := &Socks5Handler{
+		token:   "global-token",
+		authVer: config.AuthVersionV1,
+		platLook: newMockPlatformLookup(
+			mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, ""),
+			mockAuthPlatform("plat-1", "PlatOne", "platform-token"),
+			mockAuthPlatform("plat-2", "PlatTwo", ""),
+		),
+	}
+
+	okRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne.user", "platform-token"))
+	plat, acct, err := handler.authenticate(okRW)
+	if err != nil {
+		t.Fatalf("platform token should authenticate: %v", err)
+	}
+	if plat != "PlatOne" || acct != "user" {
+		t.Fatalf("got plat=%q acct=%q, want PlatOne/user", plat, acct)
+	}
+
+	globalRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne.user", "global-token"))
+	if _, _, err := handler.authenticate(globalRW); err == nil {
+		t.Fatal("global token should fail for platform override")
+	}
+
+	fallbackRW := bytes.NewBuffer(socks5UserPassPayload("PlatTwo.user", "global-token"))
+	if _, _, err := handler.authenticate(fallbackRW); err != nil {
+		t.Fatalf("global token should authenticate platform without override: %v", err)
+	}
+}
+
+func TestSocks5Handler_Authenticate_V1PlatformTokenWithEmptyGlobalToken(t *testing.T) {
+	handler := &Socks5Handler{
+		token:   "",
+		authVer: config.AuthVersionV1,
+		platLook: newMockPlatformLookup(
+			mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, ""),
+			mockAuthPlatform("plat-1", "PlatOne", "platform-token"),
+		),
+	}
+
+	okRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne.user", "platform-token"))
+	plat, acct, err := handler.authenticate(okRW)
+	if err != nil {
+		t.Fatalf("platform token should authenticate: %v", err)
+	}
+	if plat != "PlatOne" || acct != "user" {
+		t.Fatalf("got plat=%q acct=%q, want PlatOne/user", plat, acct)
+	}
+
+	colonRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne:user", "platform-token"))
+	plat, acct, err = handler.authenticate(colonRW)
+	if err != nil {
+		t.Fatalf("colon platform token should authenticate: %v", err)
+	}
+	if plat != "PlatOne" || acct != "user" {
+		t.Fatalf("got plat=%q acct=%q, want PlatOne/user", plat, acct)
+	}
+
+	wrongRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne:user", "wrong-token"))
+	if _, _, err := handler.authenticate(wrongRW); err == nil {
+		t.Fatal("wrong platform token should fail")
 	}
 }
 

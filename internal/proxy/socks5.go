@@ -53,6 +53,7 @@ type Socks5Handler struct {
 	authVer     config.AuthVersion
 	router      *routing.Router
 	pool        outbound.PoolAccessor
+	platLook    PlatformLookup
 	health      HealthRecorder
 	events      EventEmitter
 	metricsSink MetricsEventSink
@@ -68,6 +69,7 @@ type Socks5HandlerConfig struct {
 	AuthVersion         string
 	Router              *routing.Router
 	Pool                outbound.PoolAccessor
+	PlatformLookup      PlatformLookup
 	Health              HealthRecorder
 	Events              EventEmitter
 	MetricsSink         MetricsEventSink
@@ -95,6 +97,7 @@ func NewSocks5Handler(cfg Socks5HandlerConfig) *Socks5Handler {
 		authVer:             authVer,
 		router:              cfg.Router,
 		pool:                cfg.Pool,
+		platLook:            cfg.PlatformLookup,
 		health:              cfg.Health,
 		events:              ev,
 		metricsSink:         cfg.MetricsSink,
@@ -263,7 +266,7 @@ func (h *Socks5Handler) ServeConnSOCKS4(conn net.Conn) {
 
 // ServeConnSOCKS4Context handles a single SOCKS4a connection bound to a caller context.
 func (h *Socks5Handler) ServeConnSOCKS4Context(baseCtx context.Context, conn net.Conn) {
-	if !h.allowInsecureSOCKS4 || h.token != "" {
+	if !h.allowInsecureSOCKS4 || effectiveProxyToken(h.token, h.platLook, "") != "" {
 		h.writeSOCKS4RejectAndClose(conn)
 		return
 	}
@@ -567,7 +570,7 @@ func (h *Socks5Handler) readMethodSelection(r io.Reader) (byte, error) {
 		}
 	}
 
-	if h.token != "" {
+	if effectiveProxyToken(h.token, h.platLook, "") != "" {
 		if hasUser {
 			return socks5AuthUser, nil
 		}
@@ -622,35 +625,23 @@ func (h *Socks5Handler) authenticate(rw io.ReadWriter) (string, string, error) {
 	password := string(passwd)
 	credential := username + ":" + password
 
-	if h.token == "" {
-		var platName, account string
-		if h.authVer == config.AuthVersionV1 {
-			platName, account = parseForwardCredentialV1WhenAuthDisabled(credential)
-		} else {
-			platName, account = parseLegacyAuthDisabledIdentityCredential(credential)
-		}
-		h.writeUserPassStatus(rw, 0x00)
-		return platName, account, nil
-	}
-
 	if h.authVer == config.AuthVersionV1 {
-		token, platName, account := parseForwardCredentialV1(credential)
-		if token != h.token {
+		result := authenticateCredentialV1(credential, true, h.token, h.platLook)
+		if result.Status != proxyCredentialOK {
 			h.writeUserPassStatus(rw, 0x01)
 			return "", "", fmt.Errorf("socks5: authentication failed")
 		}
 		h.writeUserPassStatus(rw, 0x00)
-		return platName, account, nil
+		return result.PlatformName, result.Account, nil
 	}
 
-	if username != h.token {
+	result := authenticateCredentialLegacy(credential, true, h.token, h.platLook)
+	if result.Status != proxyCredentialOK {
 		h.writeUserPassStatus(rw, 0x01)
 		return "", "", fmt.Errorf("socks5: authentication failed")
 	}
-
-	platName, account := parseLegacyPlatformAccountIdentity(password)
 	h.writeUserPassStatus(rw, 0x00)
-	return platName, account, nil
+	return result.PlatformName, result.Account, nil
 }
 
 func (h *Socks5Handler) writeUserPassStatus(w io.Writer, status byte) {

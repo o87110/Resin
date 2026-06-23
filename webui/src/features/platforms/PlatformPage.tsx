@@ -211,6 +211,10 @@ export function PlatformPage() {
                     <span>{t("租约时长")}</span>
                     <strong>{stickyTTL}</strong>
                   </span>
+                  <span className="platform-fact">
+                    <span>{t("代理密码")}</span>
+                    <strong>{platform.proxy_token_set ? t("专属") : t("全局")}</strong>
+                  </span>
                 </div>
                 <div className="platform-tile-foot">
                   <span className="platform-tile-meta">
@@ -265,6 +269,19 @@ export function PlatformPage() {
                   {t("租约保持时长（可选）")}
                 </label>
                 <Input id="create-sticky" placeholder={t("例如 168h")} {...createForm.register("sticky_ttl")} />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="create-proxy-token">
+                  {t("平台代理密码（可选）")}
+                </label>
+                <Input
+                  id="create-proxy-token"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={t("留空则使用全局代理密码")}
+                  {...createForm.register("proxy_token")}
+                />
               </div>
 
               <div className="field-group">

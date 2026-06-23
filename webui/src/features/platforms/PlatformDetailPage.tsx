@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Info, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Eye, EyeOff, Info, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate, useParams } from "react-router-dom";
@@ -50,6 +50,7 @@ export function PlatformDetailPage() {
   const { platformId = "" } = useParams();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<PlatformDetailTab>("monitor");
+  const [showProxyToken, setShowProxyToken] = useState(false);
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
   const formatPlatformMutationError = (error: unknown) => {
@@ -75,12 +76,15 @@ export function PlatformDetailPage() {
     defaultValues: defaultPlatformFormValues,
   });
   const detailEmptyAccountBehavior = editForm.watch("reverse_proxy_empty_account_behavior");
+  const detailClearProxyToken = editForm.watch("clear_proxy_token");
+  const detailProxyToken = editForm.watch("proxy_token");
 
   useEffect(() => {
     if (!platform) {
       return;
     }
     editForm.reset(platformToFormValues(platform));
+    setShowProxyToken(false);
   }, [platform, editForm]);
 
   const invalidatePlatform = async (id: string) => {
@@ -104,6 +108,7 @@ export function PlatformDetailPage() {
     onSuccess: async (updated) => {
       await invalidatePlatform(updated.id);
       editForm.reset(platformToFormValues(updated));
+      setShowProxyToken(false);
       showToast("success", t("平台 {{name}} 已更新", { name: updated.name }));
     },
     onError: (error) => {
@@ -288,6 +293,10 @@ export function PlatformDetailPage() {
                   <span>{t("请求失败熔断")}</span>
                   <strong>{platform.passive_circuit_breaker_disabled ? t("已关闭") : t("已开启")}</strong>
                 </span>
+                <span className="platform-fact">
+                  <span>{t("代理密码")}</span>
+                  <strong>{platform.proxy_token_set ? t("专属") : t("全局")}</strong>
+                </span>
               </div>
             </div>
           </Card>
@@ -361,6 +370,42 @@ export function PlatformDetailPage() {
                       invalid={Boolean(editForm.formState.errors.sticky_ttl)}
                       {...editForm.register("sticky_ttl")}
                     />
+                  </div>
+
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="detail-edit-proxy-token">
+                      {t("平台代理密码")}
+                    </label>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <Input
+                        id="detail-edit-proxy-token"
+                        type={showProxyToken ? "text" : "password"}
+                        autoComplete="new-password"
+                        placeholder={platform.proxy_token_set ? t("已设置，留空不修改") : t("留空则使用全局代理密码")}
+                        disabled={detailClearProxyToken}
+                        style={{ flex: 1 }}
+                        {...editForm.register("proxy_token")}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        title={showProxyToken ? t("隐藏密码") : t("查看密码")}
+                        aria-label={showProxyToken ? t("隐藏密码") : t("查看密码")}
+                        disabled={detailClearProxyToken || !detailProxyToken}
+                        onClick={() => setShowProxyToken((visible) => !visible)}
+                      >
+                        {showProxyToken ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </Button>
+                    </div>
+                    {platform.proxy_token_set ? (
+                      <div className="subscription-switch-item" style={{ marginTop: 8 }}>
+                        <label className="subscription-switch-label" htmlFor="detail-clear-proxy-token">
+                          <span>{t("清除平台代理密码")}</span>
+                        </label>
+                        <Switch id="detail-clear-proxy-token" {...editForm.register("clear_proxy_token")} />
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="field-group">

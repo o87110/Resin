@@ -23,7 +23,9 @@ import (
 // --- Mock infrastructure ---
 
 type mockPool struct {
-	entry *node.NodeEntry
+	entry           *node.NodeEntry
+	platformsByID   map[string]*platform.Platform
+	platformsByName map[string]*platform.Platform
 }
 
 func (m *mockPool) GetEntry(hash node.Hash) (*node.NodeEntry, bool) {
@@ -36,11 +38,19 @@ func (m *mockPool) GetEntry(hash node.Hash) (*node.NodeEntry, bool) {
 func (m *mockPool) RangeNodes(fn func(node.Hash, *node.NodeEntry) bool) {}
 
 func (m *mockPool) GetPlatform(id string) (*platform.Platform, bool) {
-	return nil, false
+	if m == nil || m.platformsByID == nil {
+		return nil, false
+	}
+	plat, ok := m.platformsByID[id]
+	return plat, ok
 }
 
 func (m *mockPool) GetPlatformByName(name string) (*platform.Platform, bool) {
-	return nil, false
+	if m == nil || m.platformsByName == nil {
+		return nil, false
+	}
+	plat, ok := m.platformsByName[name]
+	return plat, ok
 }
 
 type mockHealthRecorder struct {
@@ -121,6 +131,27 @@ func (m *mockOutbound) Type() string { return "mock" }
 
 func basicAuth(user, pass string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
+}
+
+func newMockPlatformLookup(plats ...*platform.Platform) *mockPool {
+	lookup := &mockPool{
+		platformsByID:   map[string]*platform.Platform{},
+		platformsByName: map[string]*platform.Platform{},
+	}
+	for _, plat := range plats {
+		if plat == nil {
+			continue
+		}
+		lookup.platformsByID[plat.ID] = plat
+		lookup.platformsByName[plat.Name] = plat
+	}
+	return lookup
+}
+
+func mockAuthPlatform(id, name, proxyToken string) *platform.Platform {
+	plat := platform.NewPlatform(id, name, nil, nil)
+	plat.ProxyToken = proxyToken
+	return plat
 }
 
 // --- Tests ---
@@ -383,6 +414,143 @@ func TestForwardProxy_Authentication_V1(t *testing.T) {
 	}
 	if plat != "plat" || acct != "user" {
 		t.Fatalf("got plat=%q acct=%q, want plat=%q acct=%q", plat, acct, "plat", "user")
+	}
+}
+
+func TestForwardProxy_Authentication_V1_PlatformTokenOverridesGlobal(t *testing.T) {
+	rawCredential := func(raw string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(raw))
+	}
+	lookup := newMockPlatformLookup(
+		mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, ""),
+		mockAuthPlatform("plat-1", "PlatOne", "platform-token"),
+		mockAuthPlatform("plat-2", "PlatTwo", ""),
+	)
+	fp := &ForwardProxy{
+		token:          "global-token",
+		authVersion:    "V1",
+		platformLookup: lookup,
+		events:         NoOpEventEmitter{},
+	}
+
+	okReq := httptest.NewRequest("GET", "http://example.com/", nil)
+	okReq.Header.Set("Proxy-Authorization", rawCredential("PlatOne.user:platform-token"))
+	plat, acct, err := fp.authenticate(okReq)
+	if err != nil {
+		t.Fatalf("platform token should authenticate: %v", err)
+	}
+	if plat != "PlatOne" || acct != "user" {
+		t.Fatalf("got plat=%q acct=%q, want PlatOne/user", plat, acct)
+	}
+
+	globalReq := httptest.NewRequest("GET", "http://example.com/", nil)
+	globalReq.Header.Set("Proxy-Authorization", rawCredential("PlatOne.user:global-token"))
+	if _, _, err := fp.authenticate(globalReq); err != ErrAuthFailed {
+		t.Fatalf("global token should fail for platform override, got %v", err)
+	}
+
+	fallbackReq := httptest.NewRequest("GET", "http://example.com/", nil)
+	fallbackReq.Header.Set("Proxy-Authorization", rawCredential("PlatTwo.user:global-token"))
+	if _, _, err := fp.authenticate(fallbackReq); err != nil {
+		t.Fatalf("global token should authenticate platform without override: %v", err)
+	}
+}
+
+func TestForwardProxy_Authentication_V1_DefaultPlatformTokenOverridesGlobal(t *testing.T) {
+	rawCredential := func(raw string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(raw))
+	}
+	lookup := newMockPlatformLookup(
+		mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, "default-token"),
+	)
+	fp := &ForwardProxy{
+		token:          "global-token",
+		authVersion:    "V1",
+		platformLookup: lookup,
+		events:         NoOpEventEmitter{},
+	}
+
+	okReq := httptest.NewRequest("GET", "http://example.com/", nil)
+	okReq.Header.Set("Proxy-Authorization", rawCredential(":default-token"))
+	if _, _, err := fp.authenticate(okReq); err != nil {
+		t.Fatalf("default platform token should authenticate empty platform credential: %v", err)
+	}
+
+	globalReq := httptest.NewRequest("GET", "http://example.com/", nil)
+	globalReq.Header.Set("Proxy-Authorization", rawCredential(":global-token"))
+	if _, _, err := fp.authenticate(globalReq); err != ErrAuthFailed {
+		t.Fatalf("global token should fail when Default has override, got %v", err)
+	}
+}
+
+func TestForwardProxy_Authentication_V1_PlatformTokenWithEmptyGlobalToken(t *testing.T) {
+	rawCredential := func(raw string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(raw))
+	}
+	lookup := newMockPlatformLookup(
+		mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, ""),
+		mockAuthPlatform("plat-1", "PlatOne", "platform-token"),
+	)
+	fp := &ForwardProxy{
+		token:          "",
+		authVersion:    "V1",
+		platformLookup: lookup,
+		events:         NoOpEventEmitter{},
+	}
+
+	tests := []struct {
+		name       string
+		credential string
+		wantPlat   string
+		wantAcct   string
+		wantErr    *ProxyError
+	}{
+		{
+			name:       "dot_identity_accepts_platform_token",
+			credential: "PlatOne.user:platform-token",
+			wantPlat:   "PlatOne",
+			wantAcct:   "user",
+		},
+		{
+			name:       "colon_identity_accepts_platform_token",
+			credential: "PlatOne:user:platform-token",
+			wantPlat:   "PlatOne",
+			wantAcct:   "user",
+		},
+		{
+			name:       "colon_identity_rejects_wrong_token",
+			credential: "PlatOne:user:wrong-token",
+			wantErr:    ErrAuthFailed,
+		},
+		{
+			name:       "legacy_shape_accepts_platform_token_for_migration",
+			credential: "platform-token:PlatOne:user",
+			wantPlat:   "PlatOne",
+			wantAcct:   "user",
+		},
+		{
+			name:       "legacy_shape_rejects_wrong_token",
+			credential: "wrong-token:PlatOne:user",
+			wantErr:    ErrAuthFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "http://example.com/", nil)
+			req.Header.Set("Proxy-Authorization", rawCredential(tt.credential))
+
+			plat, acct, err := fp.authenticate(req)
+			if err != tt.wantErr {
+				t.Fatalf("auth error: got %v, want %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if plat != tt.wantPlat || acct != tt.wantAcct {
+				t.Fatalf("got plat=%q acct=%q, want %q/%q", plat, acct, tt.wantPlat, tt.wantAcct)
+			}
+		})
 	}
 }
 
@@ -727,6 +895,30 @@ func TestReverseParsePath_TokenMismatch(t *testing.T) {
 	_, err := rp.parsePath("/wrong/plat:acct/https/example.com/")
 	if err != ErrAuthFailed {
 		t.Fatalf("expected AUTH_FAILED, got %v", err)
+	}
+}
+
+func TestReverseParsePath_V1_PlatformTokenOverridesGlobal(t *testing.T) {
+	lookup := newMockPlatformLookup(
+		mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, ""),
+		mockAuthPlatform("plat-1", "PlatOne", "platform-token"),
+		mockAuthPlatform("plat-2", "PlatTwo", ""),
+	)
+	rp := &ReverseProxy{
+		token:       "global-token",
+		authVersion: "V1",
+		platLook:    lookup,
+		events:      NoOpEventEmitter{},
+	}
+
+	if _, err := rp.parsePath("/platform-token/PlatOne.user/https/example.com/"); err != nil {
+		t.Fatalf("platform token should authenticate: %v", err)
+	}
+	if _, err := rp.parsePath("/global-token/PlatOne.user/https/example.com/"); err != ErrAuthFailed {
+		t.Fatalf("global token should fail for platform override, got %v", err)
+	}
+	if _, err := rp.parsePath("/global-token/PlatTwo.user/https/example.com/"); err != nil {
+		t.Fatalf("global token should authenticate platform without override: %v", err)
 	}
 }
 

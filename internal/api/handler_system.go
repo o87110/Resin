@@ -46,6 +46,7 @@ type systemEnvConfigResponse struct {
 	MetricLeasesRetentionSeconds                    int             `json:"metric_leases_retention_seconds"`
 	MetricLatencyBinWidthMS                         int             `json:"metric_latency_bin_width_ms"`
 	MetricLatencyBinOverflowMS                      int             `json:"metric_latency_bin_overflow_ms"`
+	ProxyToken                                      string          `json:"proxy_token"`
 	AdminTokenSet                                   bool            `json:"admin_token_set"`
 	ProxyTokenSet                                   bool            `json:"proxy_token_set"`
 	AdminTokenWeak                                  bool            `json:"admin_token_weak"`
@@ -144,6 +145,7 @@ func systemEnvConfigSnapshot(envCfg *config.EnvConfig) *systemEnvConfigResponse 
 		MetricLeasesRetentionSeconds:                    envCfg.MetricLeasesRetentionSeconds,
 		MetricLatencyBinWidthMS:                         envCfg.MetricLatencyBinWidthMS,
 		MetricLatencyBinOverflowMS:                      envCfg.MetricLatencyBinOverflowMS,
+		ProxyToken:                                      envCfg.ProxyToken,
 		AdminTokenSet:                                   adminTokenSet,
 		ProxyTokenSet:                                   proxyTokenSet,
 		AdminTokenWeak:                                  adminTokenSet && config.IsWeakToken(envCfg.AdminToken),

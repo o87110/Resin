@@ -25,6 +25,7 @@ type ForwardProxyConfig struct {
 	AuthVersion       string
 	Router            *routing.Router
 	Pool              outbound.PoolAccessor
+	PlatformLookup    PlatformLookup
 	Health            HealthRecorder
 	Events            EventEmitter
 	MetricsSink       MetricsEventSink
@@ -40,6 +41,7 @@ type ForwardProxy struct {
 	authVersion       config.AuthVersion
 	router            *routing.Router
 	pool              outbound.PoolAccessor
+	platformLookup    PlatformLookup
 	health            HealthRecorder
 	events            EventEmitter
 	metricsSink       MetricsEventSink
@@ -71,6 +73,7 @@ func NewForwardProxy(cfg ForwardProxyConfig) *ForwardProxy {
 		authVersion:     authVersion,
 		router:          cfg.Router,
 		pool:            cfg.Pool,
+		platformLookup:  cfg.PlatformLookup,
 		health:          cfg.Health,
 		events:          ev,
 		metricsSink:     cfg.MetricsSink,
@@ -124,31 +127,12 @@ func (p *ForwardProxy) authenticate(r *http.Request) (string, string, *ProxyErro
 
 func (p *ForwardProxy) authenticateLegacy(r *http.Request) (string, string, *ProxyError) {
 	auth := r.Header.Get("Proxy-Authorization")
-
-	// Empty configured proxy token means auth is intentionally disabled.
-	// In this mode, Proxy-Authorization is optional; when present and parseable,
-	// we still extract Platform:Account identity.
-	// Accepted credential formats in Basic payload:
-	// 1) "platform:account" (two fields)
-	// 2) "token:platform:account" (legacy three-field shape)
-	if p.token == "" {
-		platName, account, ok := parseProxyAuthorizationIdentityWhenAuthDisabledLegacy(auth)
-		if !ok {
-			return "", "", nil
-		}
-		return platName, account, nil
+	credential, ok := parseProxyAuthorizationCredentialLegacy(auth)
+	result := authenticateCredentialLegacy(credential, ok, p.token, p.platformLookup)
+	if err := credentialProxyError(result); err != nil {
+		return "", "", err
 	}
-
-	user, pass, ok := parseProxyAuthorizationLegacy(auth)
-	if !ok {
-		return "", "", ErrAuthRequired
-	}
-	if user != p.token {
-		return "", "", ErrAuthFailed
-	}
-
-	platName, account := parseLegacyPlatformAccountIdentity(pass)
-	return platName, account, nil
+	return result.PlatformName, result.Account, nil
 }
 
 // parseProxyAuthorizationLegacy parses legacy Basic payload:
@@ -174,24 +158,12 @@ func parseProxyAuthorizationLegacy(auth string) (user string, pass string, ok bo
 
 func (p *ForwardProxy) authenticateV1(r *http.Request) (string, string, *ProxyError) {
 	auth := r.Header.Get("Proxy-Authorization")
-	if p.token == "" {
-		credential, ok := parseProxyAuthorizationCredentialV1(auth)
-		if !ok {
-			return "", "", nil
-		}
-		platName, account := parseForwardCredentialV1WhenAuthDisabled(credential)
-		return platName, account, nil
-	}
-
 	credential, ok := parseProxyAuthorizationCredentialV1(auth)
-	if !ok {
-		return "", "", ErrAuthRequired
+	result := authenticateCredentialV1(credential, ok, p.token, p.platformLookup)
+	if err := credentialProxyError(result); err != nil {
+		return "", "", err
 	}
-	token, platName, account := parseForwardCredentialV1(credential)
-	if token != p.token {
-		return "", "", ErrAuthFailed
-	}
-	return platName, account, nil
+	return result.PlatformName, result.Account, nil
 }
 
 func parseProxyAuthorizationIdentityWhenAuthDisabledLegacy(auth string) (platName string, account string, ok bool) {

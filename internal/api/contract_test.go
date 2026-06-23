@@ -1104,6 +1104,86 @@ func TestAPIContract_PlatformPassiveCircuitBreaker(t *testing.T) {
 	assertErrorCode(t, rec, "INVALID_ARGUMENT")
 }
 
+func TestAPIContract_PlatformProxyTokenSetAndClear(t *testing.T) {
+	srv, _, _ := newControlPlaneTestServer(t)
+
+	rec := doJSONRequest(t, srv, http.MethodPost, "/api/v1/platforms", map[string]any{
+		"name":        "platform-token-contract",
+		"proxy_token": "platform-secret",
+	}, true)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status: got %d, want %d, body=%s", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+	body := decodeJSONMap(t, rec)
+	if body["proxy_token_set"] != true {
+		t.Fatalf("create proxy_token_set: got %v, want true", body["proxy_token_set"])
+	}
+	if body["proxy_token"] != "platform-secret" {
+		t.Fatalf("create proxy_token: got %v, want platform-secret", body["proxy_token"])
+	}
+	platformID, _ := body["id"].(string)
+	if platformID == "" {
+		t.Fatalf("create platform missing id: body=%s", rec.Body.String())
+	}
+
+	rec = doJSONRequest(t, srv, http.MethodGet, "/api/v1/platforms?keyword=platform-token-contract", nil, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status: got %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	body = decodeJSONMap(t, rec)
+	items, ok := body["items"].([]any)
+	if !ok {
+		t.Fatalf("list items type: got %T", body["items"])
+	}
+	if len(items) != 1 {
+		t.Fatalf("list items len: got %d, want 1, body=%s", len(items), rec.Body.String())
+	}
+	item, ok := items[0].(map[string]any)
+	if !ok {
+		t.Fatalf("list item type: got %T", items[0])
+	}
+	if item["proxy_token_set"] != true {
+		t.Fatalf("list proxy_token_set: got %v, want true", item["proxy_token_set"])
+	}
+	if item["proxy_token"] != "" {
+		t.Fatalf("list proxy_token: got %v, want empty", item["proxy_token"])
+	}
+
+	rec = doJSONRequest(t, srv, http.MethodGet, "/api/v1/platforms/"+platformID, nil, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status: got %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	body = decodeJSONMap(t, rec)
+	if body["proxy_token_set"] != true {
+		t.Fatalf("get proxy_token_set: got %v, want true", body["proxy_token_set"])
+	}
+	if body["proxy_token"] != "platform-secret" {
+		t.Fatalf("get proxy_token: got %v, want platform-secret", body["proxy_token"])
+	}
+
+	rec = doJSONRequest(t, srv, http.MethodPatch, "/api/v1/platforms/"+platformID, map[string]any{
+		"proxy_token": "",
+	}, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear status: got %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	body = decodeJSONMap(t, rec)
+	if body["proxy_token_set"] != false {
+		t.Fatalf("clear proxy_token_set: got %v, want false", body["proxy_token_set"])
+	}
+	if body["proxy_token"] != "" {
+		t.Fatalf("clear proxy_token: got %v, want empty", body["proxy_token"])
+	}
+
+	rec = doJSONRequest(t, srv, http.MethodPatch, "/api/v1/platforms/"+platformID, map[string]any{
+		"proxy_token": "api",
+	}, true)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("reserved token status: got %d, want %d, body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	assertErrorCode(t, rec, "INVALID_ARGUMENT")
+}
+
 func TestAPIContract_SystemConfigPatchSemantics(t *testing.T) {
 	srv, _, runtimeCfg := newControlPlaneTestServer(t)
 
@@ -1678,8 +1758,8 @@ func TestAPIContract_SystemEnvConfigSnapshot(t *testing.T) {
 	if _, ok := body["admin_token"]; ok {
 		t.Fatalf("admin_token should not be exposed: body=%s", rec.Body.String())
 	}
-	if _, ok := body["proxy_token"]; ok {
-		t.Fatalf("proxy_token should not be exposed: body=%s", rec.Body.String())
+	if body["proxy_token"] != "" {
+		t.Fatalf("proxy_token: got %v, want empty", body["proxy_token"])
 	}
 }
 

@@ -66,7 +66,7 @@ export function AppShell() {
     authWarnings.push(t("RESIN_ADMIN_TOKEN 为空，控制面 API 免认证"));
   }
   if (envConfig && !envConfig.proxy_token_set) {
-    authWarnings.push(t("RESIN_PROXY_TOKEN 为空，正/反向代理免认证"));
+    authWarnings.push(t("RESIN_PROXY_TOKEN 为空，未设置平台代理密码的平台免认证"));
   }
   if (envConfig && envConfig.admin_token_set && envConfig.admin_token_weak) {
     authWarnings.push(t("RESIN_ADMIN_TOKEN 强度较弱，建议更换为更高熵随机令牌"));

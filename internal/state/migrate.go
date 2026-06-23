@@ -27,6 +27,7 @@ const (
 	stateVersionAddPriorityTiers                 = 6
 	stateVersionAddIncrementalAliveNodes         = 7
 	stateVersionAddPassiveCircuitBreakerDisabled = 8
+	stateVersionAddPlatformProxyToken            = 9
 	stateLegacyBaselineVersion                   = stateVersionAddFixedAccountHeader
 
 	stateBaseSchemaMigration = stateMigrationsPath + "/000001_state_base.up.sql"
@@ -122,12 +123,19 @@ func prepareLegacyStateBaseline(db *sql.DB, driver migratedb.Driver) error {
 	if err != nil {
 		return err
 	}
+	hasPlatformProxyToken, err := hasTableColumn(db, "platforms", "proxy_token")
+	if err != nil {
+		return err
+	}
 	hasIncrementalAliveNodes, err := hasTableColumn(db, "subscriptions", "incremental_alive_nodes")
 	if err != nil {
 		return err
 	}
 
 	switch {
+	case hasEmptyBehavior && hasFixedHeader && hasExcludeRegexFilters && hasPriorityTiers &&
+		hasIncrementalAliveNodes && hasPassiveCircuitBreakerDisabled && hasPlatformProxyToken:
+		return setLegacyMigrationVersion(db, driver, stateVersionAddPlatformProxyToken)
 	case hasEmptyBehavior && hasFixedHeader && hasExcludeRegexFilters && hasPriorityTiers &&
 		hasIncrementalAliveNodes && hasPassiveCircuitBreakerDisabled:
 		return setLegacyMigrationVersion(db, driver, stateVersionAddPassiveCircuitBreakerDisabled)

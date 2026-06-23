@@ -58,7 +58,7 @@ func TestInboundMux_RoutesTokenAPINamespaceToTokenActionHandler(t *testing.T) {
 		tagHandler("token-action", http.StatusOK),
 	)
 
-	for _, path := range []string{"/tok/api", "/tok/api/v1/platforms"} {
+	for _, path := range []string{"/tok/api", "/tok/api/v1/platforms", "/platform-token/api/v1/platform/actions/inherit-lease"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			rec := httptest.NewRecorder()
@@ -127,7 +127,7 @@ func TestInboundMux_RoutesReverseForNonControlPlanePaths(t *testing.T) {
 	}
 }
 
-func TestInboundMux_RejectsReverseWhenTokenMissingOrWrong(t *testing.T) {
+func TestInboundMux_RoutesPotentialReverseWithNonGlobalTokenToReverseHandler(t *testing.T) {
 	mux := newInboundMux(
 		"tok",
 		tagHandler("forward", http.StatusOK),
@@ -146,14 +146,8 @@ func TestInboundMux_RejectsReverseWhenTokenMissingOrWrong(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("status: got %d, want %d", rec.Code, http.StatusForbidden)
-			}
-			if got := rec.Header().Get("X-Resin-Error"); got != "AUTH_FAILED" {
-				t.Fatalf("X-Resin-Error: got %q, want %q", got, "AUTH_FAILED")
-			}
-			if got := rec.Header().Get("X-Route"); got != "" {
-				t.Fatalf("expected no downstream handler route, got %q", got)
+			if got := rec.Header().Get("X-Route"); got != "reverse" {
+				t.Fatalf("expected reverse route, got %q", got)
 			}
 		})
 	}

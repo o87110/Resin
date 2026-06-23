@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func newInboundMux(proxyToken string, forward, reverse, apiHandler, tokenActionHandler http.Handler) http.Handler {
+func newInboundMux(_ string, forward, reverse, apiHandler, tokenActionHandler http.Handler) http.Handler {
 	if forward == nil {
 		forward = http.NotFoundHandler()
 	}
@@ -29,11 +29,7 @@ func newInboundMux(proxyToken string, forward, reverse, apiHandler, tokenActionH
 			apiHandler.ServeHTTP(w, r)
 			return
 		}
-		if shouldRejectReverseProxyByToken(r, proxyToken) {
-			writeInboundAuthFailed(w)
-			return
-		}
-		if shouldRouteTokenAPI(r, proxyToken) {
+		if shouldRouteTokenAPI(r) {
 			tokenActionHandler.ServeHTTP(w, r)
 			return
 		}
@@ -55,7 +51,7 @@ func shouldRouteForwardProxy(r *http.Request) bool {
 	return strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://")
 }
 
-func shouldRouteTokenAPI(r *http.Request, proxyToken string) bool {
+func shouldRouteTokenAPI(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
@@ -63,38 +59,11 @@ func shouldRouteTokenAPI(r *http.Request, proxyToken string) bool {
 	if len(segments) < 2 {
 		return false
 	}
-	token, ok := decodePathSegment(segments[0])
-	if !ok {
-		return false
-	}
-	if proxyToken != "" && token != proxyToken {
+	if _, ok := decodePathSegment(segments[0]); !ok {
 		return false
 	}
 	apiSeg, ok := decodePathSegment(segments[1])
 	return ok && apiSeg == "api"
-}
-
-func shouldRejectReverseProxyByToken(r *http.Request, proxyToken string) bool {
-	if proxyToken == "" || r == nil {
-		return false
-	}
-	segments := escapedPathSegments(r)
-	if len(segments) == 0 {
-		return false
-	}
-	token, ok := decodePathSegment(segments[0])
-	if !ok {
-		// Keep malformed percent-encoding behavior in reverse parser.
-		return false
-	}
-	return token != proxyToken
-}
-
-func writeInboundAuthFailed(w http.ResponseWriter) {
-	w.Header().Set("X-Resin-Error", "AUTH_FAILED")
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusForbidden)
-	_, _ = w.Write([]byte("Proxy authentication failed"))
 }
 
 func shouldRouteControlPlane(r *http.Request) bool {

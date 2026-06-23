@@ -72,6 +72,9 @@ func TestMigrateStateDB_UpgradesLegacyPlatformsColumns(t *testing.T) {
 	if ok, err := hasTableColumn(db, "platforms", "passive_circuit_breaker_disabled"); err != nil || !ok {
 		t.Fatalf("expected migrated column passive_circuit_breaker_disabled, ok=%v err=%v", ok, err)
 	}
+	if ok, err := hasTableColumn(db, "platforms", "proxy_token"); err != nil || !ok {
+		t.Fatalf("expected migrated column proxy_token, ok=%v err=%v", ok, err)
+	}
 }
 
 func TestMigrateStateDB_LegacyBaselineAdvancesToLatest(t *testing.T) {
@@ -113,8 +116,8 @@ func TestMigrateStateDB_LegacyBaselineAdvancesToLatest(t *testing.T) {
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPassiveCircuitBreakerDisabled {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPassiveCircuitBreakerDisabled)
+	if version != stateVersionAddPlatformProxyToken {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformProxyToken)
 	}
 	if ok, err := hasTableColumn(db, "platforms", "exclude_regex_filters_json"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.exclude_regex_filters_json, ok=%v err=%v", ok, err)
@@ -127,6 +130,9 @@ func TestMigrateStateDB_LegacyBaselineAdvancesToLatest(t *testing.T) {
 	}
 	if ok, err := hasTableColumn(db, "platforms", "passive_circuit_breaker_disabled"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.passive_circuit_breaker_disabled, ok=%v err=%v", ok, err)
+	}
+	if ok, err := hasTableColumn(db, "platforms", "proxy_token"); err != nil || !ok {
+		t.Fatalf("expected migrated column platforms.proxy_token, ok=%v err=%v", ok, err)
 	}
 }
 
@@ -186,11 +192,14 @@ func TestMigrateStateDB_AddsIncrementalAliveNodesToLegacySubscriptions(t *testin
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPassiveCircuitBreakerDisabled {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPassiveCircuitBreakerDisabled)
+	if version != stateVersionAddPlatformProxyToken {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformProxyToken)
 	}
 	if ok, err := hasTableColumn(db, "platforms", "passive_circuit_breaker_disabled"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.passive_circuit_breaker_disabled, ok=%v err=%v", ok, err)
+	}
+	if ok, err := hasTableColumn(db, "platforms", "proxy_token"); err != nil || !ok {
+		t.Fatalf("expected migrated column platforms.proxy_token, ok=%v err=%v", ok, err)
 	}
 }
 
@@ -261,8 +270,8 @@ func TestMigrateStateDB_NormalizesLegacyRandomMissAction(t *testing.T) {
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPassiveCircuitBreakerDisabled {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPassiveCircuitBreakerDisabled)
+	if version != stateVersionAddPlatformProxyToken {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformProxyToken)
 	}
 	if ok, err := hasTableColumn(db, "platforms", "exclude_regex_filters_json"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.exclude_regex_filters_json, ok=%v err=%v", ok, err)
@@ -275,6 +284,9 @@ func TestMigrateStateDB_NormalizesLegacyRandomMissAction(t *testing.T) {
 	}
 	if ok, err := hasTableColumn(db, "platforms", "passive_circuit_breaker_disabled"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.passive_circuit_breaker_disabled, ok=%v err=%v", ok, err)
+	}
+	if ok, err := hasTableColumn(db, "platforms", "proxy_token"); err != nil || !ok {
+		t.Fatalf("expected migrated column platforms.proxy_token, ok=%v err=%v", ok, err)
 	}
 }
 
@@ -340,6 +352,7 @@ func TestStateRepo_Platforms_CRUD(t *testing.T) {
 			RegionFilters: []string{"hk"},
 		}},
 		ReverseProxyMissAction: "TREAT_AS_EMPTY", AllocationPolicy: "BALANCED",
+		ProxyToken:                    "platform-secret",
 		PassiveCircuitBreakerDisabled: true,
 		UpdatedAtNs:                   now,
 	}
@@ -370,6 +383,9 @@ func TestStateRepo_Platforms_CRUD(t *testing.T) {
 	if !got.PassiveCircuitBreakerDisabled {
 		t.Fatal("expected passive_circuit_breaker_disabled to round-trip true")
 	}
+	if got.ProxyToken != "platform-secret" {
+		t.Fatalf("proxy_token: got %q, want %q", got.ProxyToken, "platform-secret")
+	}
 
 	// List.
 	list, err := repo.ListPlatforms()
@@ -382,6 +398,7 @@ func TestStateRepo_Platforms_CRUD(t *testing.T) {
 
 	// Idempotent upsert (update same ID).
 	p.Name = "Default-Renamed"
+	p.ProxyToken = ""
 	p.PassiveCircuitBreakerDisabled = false
 	if err := repo.UpsertPlatform(p); err != nil {
 		t.Fatal(err)
@@ -395,6 +412,9 @@ func TestStateRepo_Platforms_CRUD(t *testing.T) {
 	}
 	if list[0].PassiveCircuitBreakerDisabled {
 		t.Fatal("expected passive_circuit_breaker_disabled to update to false")
+	}
+	if list[0].ProxyToken != "" {
+		t.Fatalf("expected proxy_token to update to empty, got %q", list[0].ProxyToken)
 	}
 
 	// Delete.

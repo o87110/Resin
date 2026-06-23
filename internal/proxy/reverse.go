@@ -210,10 +210,10 @@ func (p *ReverseProxy) parsePathV1(rawPath string) (*parsedPath, *ProxyError) {
 	if perr != nil {
 		return nil, perr
 	}
-	if p.token != "" && token != p.token {
-		return nil, ErrAuthFailed
-	}
 	if len(segments) < 4 {
+		if expectedToken := effectiveProxyToken(p.token, p.platLook, ""); expectedToken != "" && token != expectedToken {
+			return nil, ErrAuthFailed
+		}
 		return nil, ErrURLParseError
 	}
 
@@ -222,6 +222,9 @@ func (p *ReverseProxy) parsePathV1(rawPath string) (*parsedPath, *ProxyError) {
 		return nil, perr
 	}
 	platName, account := parseV1PlatformAccountIdentity(identity)
+	if expectedToken := effectiveProxyToken(p.token, p.platLook, platName); expectedToken != "" && token != expectedToken {
+		return nil, ErrAuthFailed
+	}
 
 	protocolSeg, perr := decodePathSegmentV1(segments[2])
 	if perr != nil {
@@ -272,10 +275,10 @@ func (p *ReverseProxy) parsePathLegacy(rawPath string) (*parsedPath, *ProxyError
 	if perr != nil {
 		return nil, perr
 	}
-	if p.token != "" && token != p.token {
-		return nil, ErrAuthFailed
-	}
 	if len(segments) < 4 {
+		if expectedToken := effectiveProxyToken(p.token, p.platLook, ""); expectedToken != "" && token != expectedToken {
+			return nil, ErrAuthFailed
+		}
 		return nil, ErrURLParseError
 	}
 
@@ -284,9 +287,15 @@ func (p *ReverseProxy) parsePathLegacy(rawPath string) (*parsedPath, *ProxyError
 		return nil, perr
 	}
 	if !strings.Contains(identity, ":") {
+		if expectedToken := effectiveProxyToken(p.token, p.platLook, ""); expectedToken != "" && token != expectedToken {
+			return nil, ErrAuthFailed
+		}
 		return nil, ErrURLParseError
 	}
 	platName, account := parseLegacyPlatformAccountIdentity(identity)
+	if expectedToken := effectiveProxyToken(p.token, p.platLook, platName); expectedToken != "" && token != expectedToken {
+		return nil, ErrAuthFailed
+	}
 
 	protocolSeg, perr := decodePathSegmentLegacy(segments[2])
 	if perr != nil {

@@ -1,0 +1,2 @@
+ALTER TABLE platforms
+ADD COLUMN proxy_token TEXT NOT NULL DEFAULT '';

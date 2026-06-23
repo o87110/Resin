@@ -41,6 +41,7 @@ type Platform struct {
 	ReverseProxyFixedAccountHeader   string
 	ReverseProxyFixedAccountHeaders  []string
 	AllocationPolicy                 AllocationPolicy
+	ProxyToken                       string
 	PassiveCircuitBreakerDisabled    bool
 
 	// Routable view & its lock.

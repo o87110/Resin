@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, RefreshCw, RotateCcw, Save, Sparkles } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, RefreshCw, RotateCcw, Save, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -234,6 +234,7 @@ export function SystemConfigPage() {
   const { t } = useI18n();
   const [draftForm, setDraftForm] = useState<RuntimeConfigForm | null>(null);
   const [customPatchText, setCustomPatchText] = useState<string | null>(null);
+  const [showGlobalProxyToken, setShowGlobalProxyToken] = useState(false);
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
 
@@ -940,6 +941,31 @@ export function SystemConfigPage() {
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "var(--surface-sunken, rgba(0,0,0,0.02))", padding: "12px 16px", borderRadius: "8px", border: "1px solid var(--border)", opacity: 0.7 }}>
                       <span className="field-label" style={{ margin: 0, fontWeight: 500 }}>{t("已配置代理令牌")}</span>
                       <Switch checked={envBaseline.proxy_token_set} disabled />
+                    </div>
+                    <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                      <label className="field-label" htmlFor="env-proxy-token">
+                        {t("全局代理密码")}
+                      </label>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                        <Input
+                          id="env-proxy-token"
+                          readOnly
+                          type={showGlobalProxyToken && envBaseline.proxy_token_set ? "text" : envBaseline.proxy_token_set ? "password" : "text"}
+                          value={envBaseline.proxy_token_set ? envBaseline.proxy_token : t("未配置")}
+                          style={{ flex: 1 }}
+                        />
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          title={showGlobalProxyToken ? t("隐藏密码") : t("查看密码")}
+                          aria-label={showGlobalProxyToken ? t("隐藏密码") : t("查看密码")}
+                          disabled={!envBaseline.proxy_token_set}
+                          onClick={() => setShowGlobalProxyToken((visible) => !visible)}
+                        >
+                          {showGlobalProxyToken ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 </section>

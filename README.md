@@ -238,6 +238,7 @@ This makes it easy to distinguish:
 With `RESIN_AUTH_VERSION=V1`, the identity format is: `Platform.Account:RESIN_PROXY_TOKEN`.
 
 > To keep the legacy V0 format, set `RESIN_AUTH_VERSION=LEGACY_V0` and continue using `RESIN_PROXY_TOKEN:Platform:Account`.
+> `RESIN_PROXY_TOKEN` is the global default proxy password. Each Platform can define its own platform proxy password in the admin UI; once set, that Platform only accepts its own password and the global password no longer works for that Platform. Platforms without an override keep using the global default.
 
 For HTTP Proxy, write identity directly in proxy auth:
 
@@ -264,6 +265,8 @@ curl -x socks5h://127.0.0.1:2260 \
 
 By replacing your service BaseURL with Resin reverse-proxy URL, traffic goes through Resin directly.
 Advanced URL format: `http://host:2260/token/platform.account/protocol/target`:
+
+If the target Platform has a platform proxy password configured, the URL `token` segment must use that Platform password; otherwise use the global `RESIN_PROXY_TOKEN`.
 
 ```bash
 # Example: user_tom accesses api.ipify.org over https
