@@ -255,8 +255,7 @@ curl -x http://127.0.0.1:2260 \
 
 For SOCKS5, use the same `RESIN_PORT` and keep the same credential semantics:
 
-- V1: `username=Platform.Account`, `password=RESIN_PROXY_TOKEN`
-- LEGACY_V0: `username=RESIN_PROXY_TOKEN`, `password=Platform:Account`
+- `username=Platform.Account`, `password=RESIN_PROXY_TOKEN`
 
 ```bash
 curl -x socks5h://127.0.0.1:2260 \

@@ -244,8 +244,7 @@ curl -x http://127.0.0.1:2260 \
 
 如果使用 SOCKS5，同样走 `RESIN_PORT`，并保持与 HTTP 一致的认证语义：
 
-- V1：`username=Platform.Account`，`password=RESIN_PROXY_TOKEN`
-- LEGACY_V0：`username=RESIN_PROXY_TOKEN`，`password=Platform:Account`
+- `username=Platform.Account`，`password=RESIN_PROXY_TOKEN`
 
 ```bash
 curl -x socks5h://127.0.0.1:2260 \
