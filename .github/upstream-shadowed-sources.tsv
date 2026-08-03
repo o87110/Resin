@@ -1,0 +1,81 @@
+upstream_path	custom_path	risk	reason
+.gitignore	.gitignore	medium	官方变化需要复核本地文档、配置或测试调整
+cmd/resin/app_runtime.go	cmd/resin/app_runtime.go	high	官方变化可能影响二改接入、配置或控制面行为
+cmd/resin/inbound_demux_test.go	cmd/resin/inbound_demux_test.go	high	官方变化可能影响二改接入、配置或控制面行为
+cmd/resin/inbound_demux.go	cmd/resin/inbound_demux.go	high	官方变化可能影响二改接入、配置或控制面行为
+cmd/resin/inbound_mux_test.go	cmd/resin/inbound_mux_test.go	high	官方变化可能影响二改接入、配置或控制面行为
+cmd/resin/inbound_mux.go	cmd/resin/inbound_mux.go	high	官方变化可能影响二改接入、配置或控制面行为
+cmd/resin/main_test.go	cmd/resin/main_test.go	high	官方变化可能影响二改接入、配置或控制面行为
+cmd/resin/main.go	cmd/resin/main.go	high	官方变化可能影响二改接入、配置或控制面行为
+DESIGN.md	DESIGN.md	medium	官方变化需要复核本地文档、配置或测试调整
+docker-compose.yml.example	docker-compose.yml.example	medium	官方变化需要复核本地文档、配置或测试调整
+internal/api/contract_test.go	internal/api/contract_test.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/api/handler_requestlog.go	internal/api/handler_requestlog.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/api/handler_system.go	internal/api/handler_system.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/api/server.go	internal/api/server.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/config/env_test.go	internal/config/env_test.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/config/env.go	internal/config/env.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/model/models.go	internal/model/models.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/proxy/e2e_test.go	internal/proxy/e2e_test.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/proxy/events.go	internal/proxy/events.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/proxy/forward.go	internal/proxy/forward.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/proxy/proxy_test.go	internal/proxy/proxy_test.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/proxy/reverse.go	internal/proxy/reverse.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/proxy/socks5_test.go	internal/proxy/socks5_test.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/proxy/socks5.go	internal/proxy/socks5.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/proxy/tunnel.go	internal/proxy/tunnel.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/requestlog/repo.go	internal/requestlog/repo.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/requestlog/schema.go	internal/requestlog/schema.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/service/control_plane_system.go	internal/service/control_plane_system.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/service/patch_helpers.go	internal/service/patch_helpers.go	high	官方变化可能影响二改接入、配置或控制面行为
+internal/state/migrate.go	internal/state/migrate.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/state/repo_state_test.go	internal/state/repo_state_test.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+internal/state/repo_state.go	internal/state/repo_state.go	critical	官方变化可能覆盖代理、路由、日志或数据库二改语义
+README.md	README.md	medium	官方变化需要复核本地文档、配置或测试调整
+README.zh-CN.md	README.zh-CN.md	medium	官方变化需要复核本地文档、配置或测试调整
+webui/src/components/AppShell.tsx	webui/src/components/AppShell.tsx	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/features/platforms/api.ts	webui/src/features/platforms/api.ts	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/features/platforms/PlatformDetailPage.tsx	webui/src/features/platforms/PlatformDetailPage.tsx	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/features/platforms/types.ts	webui/src/features/platforms/types.ts	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/features/requestLogs/RequestLogsPage.tsx	webui/src/features/requestLogs/RequestLogsPage.tsx	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/features/requestLogs/types.ts	webui/src/features/requestLogs/types.ts	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/features/systemConfig/types.ts	webui/src/features/systemConfig/types.ts	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/i18n/translations.ts	webui/src/i18n/translations.ts	high	官方组件变化需要复核二改 UI 与类型接入
+webui/src/styles/theme.css	webui/src/styles/theme.css	high	官方组件变化需要复核二改 UI 与类型接入
+.github/workflows/release.yml	.github/workflows/release.yml	critical	官方发布触发器可能误发布 Vendor Tag，必须保持手工部署边界
+cmd/resin/endpoint_runtime.go	cmd/resin/endpoint_runtime.go	high	官方端点运行时变化需要复核二改入站和端口接入
+doc/integration-prompt.md	doc/integration-prompt.md	medium	官方集成说明变化需要复核二改认证格式
+internal/api/handler_platform.go	internal/api/handler_platform.go	high	官方平台 API 变化可能覆盖平台代理令牌和过滤规则
+internal/api/handler_test.go	internal/api/handler_test.go	high	官方测试变化需要复核二改 API 回归覆盖
+internal/api/handler_token_action.go	internal/api/handler_token_action.go	high	官方令牌操作变化可能影响平台代理令牌
+internal/api/handler_token_action_test.go	internal/api/handler_token_action_test.go	high	官方测试变化需要复核平台代理令牌回归覆盖
+internal/node/entry.go	internal/node/entry.go	high	官方节点模型变化可能影响二改路由候选构建
+internal/node/entry_test.go	internal/node/entry_test.go	high	官方测试变化需要复核二改节点行为
+internal/platform/model_codec.go	internal/platform/model_codec.go	high	官方编解码变化可能丢失二改平台字段
+internal/platform/model_codec_test.go	internal/platform/model_codec_test.go	high	官方测试变化需要复核二改平台字段兼容
+internal/platform/platform.go	internal/platform/platform.go	high	官方平台模型变化可能覆盖优先级、排除规则和代理令牌
+internal/platform/platform_test.go	internal/platform/platform_test.go	high	官方测试变化需要复核二改平台语义
+internal/proxy/error_detail.go	internal/proxy/error_detail.go	critical	官方错误模型变化可能覆盖连接故障诊断字段
+internal/proxy/identity_v1.go	internal/proxy/identity_v1.go	critical	官方认证变化可能旁路平台代理令牌和 SOCKS 身份解析
+internal/requestlog/repo_service_test.go	internal/requestlog/repo_service_test.go	critical	官方测试变化需要复核旧库补列和诊断字段
+internal/routing/random.go	internal/routing/random.go	critical	官方路由变化可能覆盖优先级和故障转移候选选择
+internal/routing/router.go	internal/routing/router.go	critical	官方路由入口变化可能旁路二改连接计划
+internal/routing/router_regression_test.go	internal/routing/router_regression_test.go	critical	官方测试变化需要复核二改路由回归覆盖
+internal/routing/routing_test.go	internal/routing/routing_test.go	critical	官方测试变化需要复核优先级和排除规则
+internal/service/control_plane_platform.go	internal/service/control_plane_platform.go	high	官方控制面变化可能覆盖二改平台字段与校验
+internal/service/control_plane_platform_preview_test.go	internal/service/control_plane_platform_preview_test.go	high	官方测试变化需要复核平台预览和过滤语义
+internal/service/control_plane_test.go	internal/service/control_plane_test.go	high	官方测试变化需要复核二改控制面回归覆盖
+internal/subscription/subscription.go	internal/subscription/subscription.go	high	官方订阅模型变化可能影响二改节点和平台行为
+internal/topology/subscription_scheduler.go	internal/topology/subscription_scheduler.go	high	官方调度变化可能影响二改候选和故障转移
+webui/src/features/platforms/PlatformMonitorPanel.tsx	webui/src/features/platforms/PlatformMonitorPanel.tsx	high	官方组件变化需要复核二改平台监控字段
+webui/src/features/platforms/PlatformPage.tsx	webui/src/features/platforms/PlatformPage.tsx	high	官方组件变化需要复核优先级和排除规则入口
+webui/src/features/platforms/formModel.ts	webui/src/features/platforms/formModel.ts	high	官方表单模型变化可能丢失二改平台字段
+webui/src/features/systemConfig/SystemConfigPage.tsx	webui/src/features/systemConfig/SystemConfigPage.tsx	high	官方系统配置变化需要复核二改诊断配置
+internal/state/migrations/state/000005_subscriptions_add_incremental_alive_nodes.down.sql	internal/state/migrations/state/000007_subscriptions_add_incremental_alive_nodes.down.sql	critical	官方迁移源已因本地编号占用顺延，变化时必须重新移植
+internal/state/migrations/state/000005_subscriptions_add_incremental_alive_nodes.up.sql	internal/state/migrations/state/000007_subscriptions_add_incremental_alive_nodes.up.sql	critical	官方迁移源已因本地编号占用顺延，变化时必须重新移植
+internal/state/migrations/state/000006_platforms_add_passive_circuit_breaker.down.sql	internal/state/migrations/state/000008_platforms_add_passive_circuit_breaker.down.sql	critical	官方迁移源已因本地编号占用顺延，变化时必须重新移植
+internal/state/migrations/state/000006_platforms_add_passive_circuit_breaker.up.sql	internal/state/migrations/state/000008_platforms_add_passive_circuit_breaker.up.sql	critical	官方迁移源已因本地编号占用顺延，变化时必须重新移植
+internal/state/migrations/state/000007_endpoints.down.sql	internal/state/migrations/state/000010_endpoints.down.sql	critical	官方端点迁移已因本地编号占用顺延，变化时必须重新移植
+internal/state/migrations/state/000007_endpoints.up.sql	internal/state/migrations/state/000010_endpoints.up.sql	critical	官方端点迁移已因本地编号占用顺延，变化时必须重新移植
+internal/state/migrations/state/000008_endpoints_add_enabled.down.sql	internal/state/migrations/state/000011_endpoints_add_enabled.down.sql	critical	官方端点迁移已因本地编号占用顺延，变化时必须重新移植
+internal/state/migrations/state/000008_endpoints_add_enabled.up.sql	internal/state/migrations/state/000011_endpoints_add_enabled.up.sql	critical	官方端点迁移已因本地编号占用顺延，变化时必须重新移植

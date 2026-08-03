@@ -1,9 +1,13 @@
-name: Release
+name: Release (manual only)
 
 on:
-  push:
-    tags:
-      - 'v*' # Trigger on tags starting with v, e.g., v1.0.0, v1.0.0-rc.1
+  workflow_dispatch:
+    inputs:
+      confirm_publish:
+        description: 'Confirm publishing Release assets and GHCR images from the selected v* tag'
+        required: true
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -12,6 +16,7 @@ concurrency:
 jobs:
   build-binaries:
     name: Build Binaries
+    if: ${{ inputs.confirm_publish && startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref_name, 'vendor-') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
