@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,34 +25,32 @@ import (
 	"github.com/Resinat/Resin/internal/routing"
 	"github.com/Resinat/Resin/internal/service"
 	"github.com/Resinat/Resin/internal/state"
+	"github.com/joho/godotenv"
 )
 
 type resinApp struct {
-	envCfg         *config.EnvConfig
-	runtimeCfg     *atomic.Pointer[config.RuntimeConfig]
-	accountMatcher *proxy.AccountMatcherRuntime
-	geoSvc         *geoip.Service
-	topoRuntime    *topologyRuntime
-	flushWorker    *state.CacheFlushWorker
-	metricsDB      *metrics.MetricsRepo
-	metricsManager *metrics.Manager
-	requestlogRepo *requestlog.Repo
-	requestlogSvc  *requestlog.Service
-	inboundSrv     interface {
-		Serve(net.Listener) error
-		Shutdown(context.Context) error
-	}
-	inboundLn     net.Listener
-	transportPool *proxy.OutboundTransportPool
+	envCfg          *config.EnvConfig
+	runtimeCfg      *atomic.Pointer[config.RuntimeConfig]
+	accountMatcher  *proxy.AccountMatcherRuntime
+	geoSvc          *geoip.Service
+	topoRuntime     *topologyRuntime
+	flushWorker     *state.CacheFlushWorker
+	metricsDB       *metrics.MetricsRepo
+	metricsManager  *metrics.Manager
+	requestlogRepo  *requestlog.Repo
+	requestlogSvc   *requestlog.Service
+	endpointManager *endpointRuntimeManager
+	transportPool   *proxy.OutboundTransportPool
 }
 
 func run() error {
+	if err := loadDotenvFile(".env"); err != nil {
+		return err
+	}
+
 	envCfg, err := config.LoadEnvConfig()
 	if err != nil {
 		return err
-	}
-	if warning := authVersionStartupWarning(envCfg.AuthVersion); warning != "" {
-		startupWarnf("%s", warning)
 	}
 	if warning := insecureSOCKS4StartupWarning(envCfg.AllowInsecureSOCKS4, envCfg.ProxyToken); warning != "" {
 		startupWarnf("%s", warning)
@@ -84,6 +80,16 @@ func run() error {
 	}
 	if runtimeErr != nil {
 		return fmt.Errorf("runtime server error: %w", runtimeErr)
+	}
+	return nil
+}
+
+func loadDotenvFile(path string) error {
+	if err := godotenv.Load(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("load %s: %w", path, err)
 	}
 	return nil
 }
@@ -411,7 +417,6 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 
 	forwardProxy := proxy.NewForwardProxy(proxy.ForwardProxyConfig{
 		ProxyToken:        a.envCfg.ProxyToken,
-		AuthVersion:       string(a.envCfg.AuthVersion),
 		Router:            a.topoRuntime.router,
 		Pool:              a.topoRuntime.pool,
 		PlatformLookup:    a.topoRuntime.pool,
@@ -425,7 +430,6 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 
 	reverseProxy := proxy.NewReverseProxy(proxy.ReverseProxyConfig{
 		ProxyToken:        a.envCfg.ProxyToken,
-		AuthVersion:       string(a.envCfg.AuthVersion),
 		Router:            a.topoRuntime.router,
 		Pool:              a.topoRuntime.pool,
 		PlatformLookup:    a.topoRuntime.pool,
@@ -439,7 +443,6 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 	})
 	socksHandler := proxy.NewSocks5Handler(proxy.Socks5HandlerConfig{
 		ProxyToken:          a.envCfg.ProxyToken,
-		AuthVersion:         string(a.envCfg.AuthVersion),
 		Router:              a.topoRuntime.router,
 		Pool:                a.topoRuntime.pool,
 		PlatformLookup:      a.topoRuntime.pool,
@@ -451,20 +454,44 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		ProxyBypassRules:    a.envCfg.ProxyBypassRules,
 	})
 
-	inboundHandler := newInboundMux(
+	endpointManager := newEndpointRuntimeManager(
+		a.envCfg.ListenAddress,
 		a.envCfg.ProxyToken,
 		forwardProxy,
 		reverseProxy,
 		apiSrv.Handler(),
 		tokenActionHandler,
+		socksHandler,
+		a.metricsManager,
 	)
-	inboundLn, err := net.Listen("tcp", formatListenAddress(a.envCfg.ListenAddress, a.envCfg.ResinPort))
-	if err != nil {
-		return fmt.Errorf("resin server listen: %w", err)
+	cpService.EndpointRuntime = endpointManager
+	defaultEndpoint := service.NewDefaultEndpoint(a.envCfg.ResinPort)
+	if err := endpointManager.ApplyEndpoint(defaultEndpoint); err != nil {
+		return fmt.Errorf("default endpoint listen: %w", err)
 	}
-	a.inboundLn = proxy.NewCountingListener(inboundLn, a.metricsManager)
-	a.inboundSrv = newInboundDemuxServer(&http.Server{Handler: inboundHandler}, socksHandler)
+	if err := restorePersistedEndpoints(engine, endpointManager); err != nil {
+		endpointManager.RemoveEndpoint(service.DefaultEndpointID)
+		return fmt.Errorf("load endpoints: %w", err)
+	}
+	a.endpointManager = endpointManager
 
+	return nil
+}
+
+func restorePersistedEndpoints(engine *state.StateEngine, endpointManager *endpointRuntimeManager) error {
+	customEndpoints, err := engine.ListEndpoints()
+	if err != nil {
+		return err
+	}
+	for _, endpoint := range customEndpoints {
+		if !endpoint.Enabled {
+			continue
+		}
+		if err := endpointManager.ApplyEndpoint(endpoint); err != nil {
+			endpointManager.RecordEndpointError(endpoint, err)
+			log.Printf("Endpoint %s on port %d unavailable: %v", endpoint.ID, endpoint.Port, err)
+		}
+	}
 	return nil
 }
 
@@ -495,28 +522,12 @@ func (a *resinApp) buildProxyEvents() proxy.ConfigAwareEventEmitter {
 }
 
 func (a *resinApp) startServers() <-chan error {
-	serverErrCh := make(chan error, 1)
-	reportServerErr := func(name string, err error) {
-		if err == nil || errors.Is(err, http.ErrServerClosed) {
-			return
-		}
-		wrapped := fmt.Errorf("%s: %w", name, err)
-		select {
-		case serverErrCh <- wrapped:
-		default:
-		}
-	}
-
-	go func() {
-		log.Printf(
-			"Resin server starting on %s (%s)",
-			formatListenURL(a.envCfg.ListenAddress, a.envCfg.ResinPort),
-			socksSupportLabel(a.envCfg.AllowInsecureSOCKS4, a.envCfg.ProxyToken),
-		)
-		reportServerErr("resin server", a.inboundSrv.Serve(a.inboundLn))
-	}()
-
-	return serverErrCh
+	log.Printf(
+		"Resin default endpoint starting on %s (%s)",
+		formatListenAddress(a.envCfg.ListenAddress, a.envCfg.ResinPort),
+		socksSupportLabel(a.envCfg.AllowInsecureSOCKS4, a.envCfg.ProxyToken),
+	)
+	return a.endpointManager.Start()
 }
 
 func waitForShutdown(serverErrCh <-chan error) error {
@@ -557,7 +568,7 @@ func insecureSOCKS4StartupWarning(allowInsecureSOCKS4 bool, proxyToken string) s
 }
 
 func (a *resinApp) shutdown(ctx context.Context) {
-	if err := a.inboundSrv.Shutdown(ctx); err != nil {
+	if err := a.endpointManager.Shutdown(ctx); err != nil {
 		log.Printf("Server shutdown error: %v", err)
 	}
 	log.Println("Resin server stopped")

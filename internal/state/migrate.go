@@ -28,6 +28,9 @@ const (
 	stateVersionAddIncrementalAliveNodes         = 7
 	stateVersionAddPassiveCircuitBreakerDisabled = 8
 	stateVersionAddPlatformProxyToken            = 9
+	stateVersionAddEndpoints                     = 10
+	stateVersionAddEndpointEnabled               = 11
+	stateLatestVersion                           = stateVersionAddEndpointEnabled
 	stateLegacyBaselineVersion                   = stateVersionAddFixedAccountHeader
 
 	stateBaseSchemaMigration = stateMigrationsPath + "/000001_state_base.up.sql"

@@ -263,26 +263,15 @@ func validatePlatformAllocationPolicy(raw string) *ServiceError {
 	))
 }
 
-func validatePlatformProxyToken(raw string, authVersion config.AuthVersion) *ServiceError {
+func validatePlatformProxyToken(raw string) *ServiceError {
 	if raw == "" {
 		return nil
 	}
 	if raw == "api" || raw == "healthz" || raw == "ui" {
 		return invalidArg("proxy_token: must not be reserved keyword: api, healthz, ui")
 	}
-	switch config.NormalizeAuthVersion(string(authVersion)) {
-	case config.AuthVersionV1:
-		if err := config.ValidateProxyTokenForV1(raw); err != nil {
-			return invalidArg("proxy_token: " + err.Error())
-		}
-	case config.AuthVersionLegacyV0, "":
-		if strings.Contains(raw, ":") || strings.Contains(raw, "@") {
-			return invalidArg("proxy_token: must not contain ':' or '@'")
-		}
-	default:
-		if strings.Contains(raw, ":") || strings.Contains(raw, "@") {
-			return invalidArg("proxy_token: must not contain ':' or '@'")
-		}
+	if err := config.ValidateProxyTokenForV1(raw); err != nil {
+		return invalidArg("proxy_token: " + err.Error())
 	}
 	return nil
 }
@@ -345,11 +334,7 @@ func (s *ControlPlaneService) compileAndUpsertPlatform(id string, cfg platformCo
 	if err := platform.ValidatePlatformName(cfg.Name); err != nil {
 		return model.Platform{}, nil, invalidArg("name: " + err.Error())
 	}
-	authVersion := config.AuthVersionLegacyV0
-	if s != nil && s.EnvCfg != nil {
-		authVersion = s.EnvCfg.AuthVersion
-	}
-	if err := validatePlatformProxyToken(cfg.ProxyToken, authVersion); err != nil {
+	if err := validatePlatformProxyToken(cfg.ProxyToken); err != nil {
 		return model.Platform{}, nil, err
 	}
 

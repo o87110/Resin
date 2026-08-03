@@ -75,6 +75,85 @@ func TestMigrateStateDB_UpgradesLegacyPlatformsColumns(t *testing.T) {
 	if ok, err := hasTableColumn(db, "platforms", "proxy_token"); err != nil || !ok {
 		t.Fatalf("expected migrated column proxy_token, ok=%v err=%v", ok, err)
 	}
+	if ok, err := hasTableColumn(db, "endpoints", "enabled"); err != nil || !ok {
+		t.Fatalf("expected migrated column endpoints.enabled, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMigrateStateDB_AddsEnabledToExistingEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	db, err := OpenDB(dir + "/state.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	_, err = db.Exec(`
+		CREATE TABLE schema_migrations (version uint64 NOT NULL PRIMARY KEY, dirty bool NOT NULL);
+		INSERT INTO schema_migrations (version, dirty) VALUES (10, 0);
+		CREATE TABLE endpoints (
+			id TEXT PRIMARY KEY,
+			port INTEGER NOT NULL UNIQUE CHECK (port BETWEEN 1 AND 65535),
+			allow_management INTEGER NOT NULL,
+			allow_proxy INTEGER NOT NULL,
+			require_proxy_auth_info INTEGER NOT NULL DEFAULT 0,
+			allow_http_forward INTEGER NOT NULL,
+			allow_http_reverse INTEGER NOT NULL,
+			allow_socks5 INTEGER NOT NULL,
+			created_at_ns INTEGER NOT NULL,
+			updated_at_ns INTEGER NOT NULL
+		);
+		INSERT INTO endpoints (
+			id, port, allow_management, allow_proxy, require_proxy_auth_info,
+			allow_http_forward, allow_http_reverse, allow_socks5, created_at_ns, updated_at_ns
+		) VALUES ('existing', 32000, 1, 1, 0, 1, 1, 1, 1, 1);
+	`)
+	if err != nil {
+		t.Fatalf("create version 10 endpoint schema: %v", err)
+	}
+
+	if err := MigrateStateDB(db); err != nil {
+		t.Fatalf("MigrateStateDB: %v", err)
+	}
+	var enabled bool
+	if err := db.QueryRow(`SELECT enabled FROM endpoints WHERE id = 'existing'`).Scan(&enabled); err != nil {
+		t.Fatalf("read migrated endpoint: %v", err)
+	}
+	if !enabled {
+		t.Fatal("existing endpoint should remain enabled after migration")
+	}
+}
+
+func TestMigrateStateDB_UpgradesLocalVersionNineToEndpointSchema(t *testing.T) {
+	dir := t.TempDir()
+	db, err := OpenDB(dir + "/state.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	_, err = db.Exec(`
+		CREATE TABLE schema_migrations (version uint64 NOT NULL PRIMARY KEY, dirty bool NOT NULL);
+		INSERT INTO schema_migrations (version, dirty) VALUES (9, 0);
+	`)
+	if err != nil {
+		t.Fatalf("create version 9 migration metadata: %v", err)
+	}
+
+	if err := MigrateStateDB(db); err != nil {
+		t.Fatalf("MigrateStateDB: %v", err)
+	}
+	if ok, err := hasTableColumn(db, "endpoints", "enabled"); err != nil || !ok {
+		t.Fatalf("expected endpoints.enabled after version 9 upgrade, ok=%v err=%v", ok, err)
+	}
+	var version int
+	var dirty bool
+	if err := db.QueryRow("SELECT version, dirty FROM schema_migrations LIMIT 1").Scan(&version, &dirty); err != nil {
+		t.Fatalf("read schema_migrations: %v", err)
+	}
+	if version != stateLatestVersion || dirty {
+		t.Fatalf("schema_migrations: got version=%d dirty=%v, want version=%d dirty=false", version, dirty, stateLatestVersion)
+	}
 }
 
 func TestMigrateStateDB_LegacyBaselineAdvancesToLatest(t *testing.T) {
@@ -116,8 +195,8 @@ func TestMigrateStateDB_LegacyBaselineAdvancesToLatest(t *testing.T) {
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPlatformProxyToken {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformProxyToken)
+	if version != stateLatestVersion {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, stateLatestVersion)
 	}
 	if ok, err := hasTableColumn(db, "platforms", "exclude_regex_filters_json"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.exclude_regex_filters_json, ok=%v err=%v", ok, err)
@@ -192,8 +271,8 @@ func TestMigrateStateDB_AddsIncrementalAliveNodesToLegacySubscriptions(t *testin
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPlatformProxyToken {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformProxyToken)
+	if version != stateLatestVersion {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, stateLatestVersion)
 	}
 	if ok, err := hasTableColumn(db, "platforms", "passive_circuit_breaker_disabled"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.passive_circuit_breaker_disabled, ok=%v err=%v", ok, err)
@@ -270,8 +349,8 @@ func TestMigrateStateDB_NormalizesLegacyRandomMissAction(t *testing.T) {
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPlatformProxyToken {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformProxyToken)
+	if version != stateLatestVersion {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, stateLatestVersion)
 	}
 	if ok, err := hasTableColumn(db, "platforms", "exclude_regex_filters_json"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.exclude_regex_filters_json, ok=%v err=%v", ok, err)

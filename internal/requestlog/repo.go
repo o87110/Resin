@@ -19,7 +19,7 @@ import (
 	"github.com/Resinat/Resin/internal/state"
 )
 
-const logSummarySelectColumns = "id, ts_ns, proxy_type, client_ip, platform_id, platform_name, account, target_host, target_url, node_hash, node_tag, egress_ip, duration_ns, net_ok, http_method, http_status, resin_error, upstream_stage, upstream_err_kind, upstream_errno, upstream_err_msg, ingress_bytes, egress_bytes, connect_attempt_count, connect_failover_used, connect_attempt_trace_json, payload_present, req_headers_len, req_body_len, resp_headers_len, resp_body_len, req_headers_truncated, req_body_truncated, resp_headers_truncated, resp_body_truncated"
+const logSummarySelectColumns = "id, ts_ns, proxy_type, client_ip, platform_id, platform_name, account, target_host, target_url, node_hash, node_tag, egress_ip, duration_ns, first_byte_duration_ns, net_ok, http_method, http_status, resin_error, upstream_stage, upstream_err_kind, upstream_errno, upstream_err_msg, ingress_bytes, egress_bytes, connect_attempt_count, connect_failover_used, connect_attempt_trace_json, payload_present, req_headers_len, req_body_len, resp_headers_len, resp_body_len, req_headers_truncated, req_body_truncated, resp_headers_truncated, resp_body_truncated"
 
 // Repo manages rolling SQLite databases for request logs.
 // Each DB is named request_logs-<unix_ms>.db and lives in logDir.
@@ -74,7 +74,11 @@ func (r *Repo) Open() error {
 			return err
 		}
 		// DESIGN.md §576: prune old files on startup.
-		return r.cleanup()
+		if err := r.cleanup(); err != nil {
+			return err
+		}
+		r.migrateRetainedDBs()
+		return nil
 	}
 	return r.rotateDB()
 }
@@ -114,14 +118,14 @@ func (r *Repo) InsertBatch(entries []proxy.RequestLogEntry) (int, error) {
 		id, ts_ns, proxy_type, client_ip,
 		platform_id, platform_name, account,
 		target_host, target_url, node_hash, node_tag, egress_ip,
-		duration_ns, net_ok, http_method, http_status,
+		duration_ns, first_byte_duration_ns, net_ok, http_method, http_status,
 		resin_error, upstream_stage, upstream_err_kind, upstream_errno, upstream_err_msg,
 		ingress_bytes, egress_bytes,
 		connect_attempt_count, connect_failover_used, connect_attempt_trace_json,
 		payload_present,
 		req_headers_len, req_body_len, resp_headers_len, resp_body_len,
 		req_headers_truncated, req_body_truncated, resp_headers_truncated, resp_body_truncated
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return 0, fmt.Errorf("requestlog repo prepare log: %w", err)
 	}
@@ -163,7 +167,7 @@ func (r *Repo) InsertBatch(entries []proxy.RequestLogEntry) (int, error) {
 			id, e.StartedAtNs, int(e.ProxyType), e.ClientIP,
 			e.PlatformID, e.PlatformName, e.Account,
 			e.TargetHost, e.TargetURL, e.NodeHash, e.NodeTag, e.EgressIP,
-			e.DurationNs, netOK, e.HTTPMethod, e.HTTPStatus,
+			e.DurationNs, e.FirstByteDurationNs, netOK, e.HTTPMethod, e.HTTPStatus,
 			e.ResinError, e.UpstreamStage, e.UpstreamErrKind, e.UpstreamErrno, e.UpstreamErrMsg,
 			e.IngressBytes, e.EgressBytes,
 			e.ConnectAttemptCount, connectFailoverUsed, string(connectAttemptTraceJSON),
@@ -210,31 +214,32 @@ func (r *Repo) recoverActiveDB() error {
 
 // LogSummary is the result of listing logs (without payload blobs).
 type LogSummary struct {
-	ID              string `json:"id"`
-	TsNs            int64  `json:"ts_ns"`
-	ProxyType       int    `json:"proxy_type"`
-	ClientIP        string `json:"client_ip"`
-	PlatformID      string `json:"platform_id"`
-	PlatformName    string `json:"platform_name"`
-	Account         string `json:"account"`
-	TargetHost      string `json:"target_host"`
-	TargetURL       string `json:"target_url"`
-	NodeHash        string `json:"node_hash"`
-	NodeTag         string `json:"node_tag"`
-	EgressIP        string `json:"egress_ip"`
-	DurationNs      int64  `json:"duration_ns"`
-	NetOK           bool   `json:"net_ok"`
-	HTTPMethod      string `json:"http_method"`
-	HTTPStatus      int    `json:"http_status"`
-	ResinError      string `json:"resin_error"`
-	UpstreamStage   string `json:"upstream_stage"`
-	UpstreamErrKind string `json:"upstream_err_kind"`
-	UpstreamErrno   string `json:"upstream_errno"`
-	UpstreamErrMsg  string `json:"upstream_err_msg"`
-	IngressBytes    int64  `json:"ingress_bytes"`
-	EgressBytes     int64  `json:"egress_bytes"`
-	ConnectAttemptCount int                        `json:"connect_attempt_count"`
-	ConnectFailoverUsed bool                       `json:"connect_failover_used"`
+	ID                  string                          `json:"id"`
+	TsNs                int64                           `json:"ts_ns"`
+	ProxyType           int                             `json:"proxy_type"`
+	ClientIP            string                          `json:"client_ip"`
+	PlatformID          string                          `json:"platform_id"`
+	PlatformName        string                          `json:"platform_name"`
+	Account             string                          `json:"account"`
+	TargetHost          string                          `json:"target_host"`
+	TargetURL           string                          `json:"target_url"`
+	NodeHash            string                          `json:"node_hash"`
+	NodeTag             string                          `json:"node_tag"`
+	EgressIP            string                          `json:"egress_ip"`
+	DurationNs          int64                           `json:"duration_ns"`
+	FirstByteDurationNs int64                           `json:"first_byte_duration_ns"`
+	NetOK               bool                            `json:"net_ok"`
+	HTTPMethod          string                          `json:"http_method"`
+	HTTPStatus          int                             `json:"http_status"`
+	ResinError          string                          `json:"resin_error"`
+	UpstreamStage       string                          `json:"upstream_stage"`
+	UpstreamErrKind     string                          `json:"upstream_err_kind"`
+	UpstreamErrno       string                          `json:"upstream_errno"`
+	UpstreamErrMsg      string                          `json:"upstream_err_msg"`
+	IngressBytes        int64                           `json:"ingress_bytes"`
+	EgressBytes         int64                           `json:"egress_bytes"`
+	ConnectAttemptCount int                             `json:"connect_attempt_count"`
+	ConnectFailoverUsed bool                            `json:"connect_failover_used"`
 	ConnectAttemptTrace []proxy.ConnectAttemptTraceItem `json:"connect_attempt_trace,omitempty"`
 
 	PayloadPresent       bool `json:"payload_present"`
@@ -443,13 +448,37 @@ func (r *Repo) openDB(path string) error {
 		db.Close()
 		return err
 	}
-	if err := ensureOptionalColumns(db); err != nil {
+	if err := ensureRequestLogSchema(db); err != nil {
 		db.Close()
 		return err
 	}
 	r.activeDB = db
 	r.activePath = path
 	return nil
+}
+
+func (r *Repo) migrateRetainedDBs() {
+	files, err := r.listDBFiles()
+	if err != nil {
+		log.Printf("[requestlog] warning: list db files for migration failed: %v", err)
+		return
+	}
+	for _, path := range files {
+		if path == r.activePath {
+			continue
+		}
+		db, err := state.OpenDB(path)
+		if err != nil {
+			log.Printf("[requestlog] warning: open db for migration failed path=%q: %v", path, err)
+			continue
+		}
+		if err := ensureRequestLogSchema(db); err != nil {
+			log.Printf("[requestlog] warning: migrate db failed path=%q: %v", path, err)
+		}
+		if err := db.Close(); err != nil {
+			log.Printf("[requestlog] warning: close migrated db failed path=%q: %v", path, err)
+		}
+	}
 }
 
 func (r *Repo) rotateDB() error {
@@ -659,7 +688,7 @@ func scanLogSummary(s rowScanner) (LogSummary, error) {
 		&row.ID, &row.TsNs, &row.ProxyType, &row.ClientIP,
 		&row.PlatformID, &row.PlatformName, &row.Account,
 		&row.TargetHost, &row.TargetURL, &row.NodeHash, &row.NodeTag, &row.EgressIP,
-		&row.DurationNs, &netOK, &row.HTTPMethod, &row.HTTPStatus,
+		&row.DurationNs, &row.FirstByteDurationNs, &netOK, &row.HTTPMethod, &row.HTTPStatus,
 		&row.ResinError, &row.UpstreamStage, &row.UpstreamErrKind, &row.UpstreamErrno, &row.UpstreamErrMsg,
 		&row.IngressBytes, &row.EgressBytes,
 		&row.ConnectAttemptCount, &connectFailoverUsed, &connectAttemptTraceJSON,
@@ -684,24 +713,6 @@ func scanLogSummary(s rowScanner) (LogSummary, error) {
 	row.RespHeadersTruncated = rsht != 0
 	row.RespBodyTruncated = rsbt != 0
 	return row, nil
-}
-
-func ensureOptionalColumns(db *sql.DB) error {
-	stmts := []string{
-		"ALTER TABLE request_logs ADD COLUMN connect_attempt_count INTEGER NOT NULL DEFAULT 0",
-		"ALTER TABLE request_logs ADD COLUMN connect_failover_used INTEGER NOT NULL DEFAULT 0",
-		"ALTER TABLE request_logs ADD COLUMN connect_attempt_trace_json TEXT NOT NULL DEFAULT ''",
-	}
-	for _, stmt := range stmts {
-		if _, err := db.Exec(stmt); err != nil {
-			errText := strings.ToLower(err.Error())
-			if strings.Contains(errText, "duplicate column name") {
-				continue
-			}
-			return fmt.Errorf("requestlog ensure optional columns: %w", err)
-		}
-	}
-	return nil
 }
 
 func boolToInt(b bool) int {

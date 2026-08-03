@@ -465,7 +465,10 @@ async function fetchPlatformSnapshotNodeLatency(platformId: string): Promise<Sna
 
 type TrendTooltipContentProps = {
   active?: boolean;
-  payload?: any[];
+  payload?: Array<{
+    dataKey?: string | number;
+    value?: number | string;
+  }>;
   label?: string;
   lines: TrendLineDefinition[];
   valueFormatter: (value: number) => string;
@@ -500,7 +503,15 @@ function TrendTooltipContent({ active, payload, label, lines, valueFormatter }: 
   );
 }
 
-function HistogramTooltipContent({ active, payload }: any) {
+type HistogramTooltipContentProps = {
+  active?: boolean;
+  payload?: Array<{
+    value?: number | string;
+    payload?: HistogramBarPoint;
+  }>;
+};
+
+function HistogramTooltipContent({ active, payload }: HistogramTooltipContentProps) {
   const { t } = useI18n();
 
   if (!active || !payload?.length) {
@@ -857,6 +868,13 @@ export function PlatformMonitorPanel({ platform }: { platform: Platform }) {
             <p className="platform-monitor-kpi-value">{formatCount(latestActiveLeases)}</p>
             <p className="platform-monitor-kpi-sub">{t("当前实时值")}</p>
           </div>
+          <Link
+            to={`/platforms/${encodeURIComponent(platform.id)}?tab=ops#platform-lease-management`}
+            className="platform-monitor-kpi-link"
+          >
+            <Link2 size={14} />
+            <span>{t("租约管理")}</span>
+          </Link>
         </Card>
 
         <Card className="platform-monitor-kpi-card">

@@ -51,6 +51,7 @@ type systemEnvConfigResponse struct {
 	ProxyTokenSet                                   bool            `json:"proxy_token_set"`
 	AdminTokenWeak                                  bool            `json:"admin_token_weak"`
 	ProxyTokenWeak                                  bool            `json:"proxy_token_weak"`
+	AuthVersion                                     string          `json:"auth_version"`
 }
 
 // HandleSystemInfo returns a handler for GET /api/v1/system/info.
@@ -150,5 +151,6 @@ func systemEnvConfigSnapshot(envCfg *config.EnvConfig) *systemEnvConfigResponse 
 		ProxyTokenSet:                                   proxyTokenSet,
 		AdminTokenWeak:                                  adminTokenSet && config.IsWeakToken(envCfg.AdminToken),
 		ProxyTokenWeak:                                  proxyTokenSet && config.IsWeakToken(envCfg.ProxyToken),
+		AuthVersion:                                     string(envCfg.AuthVersion),
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Resinat/Resin/internal/config"
 	"github.com/Resinat/Resin/internal/netutil"
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/outbound"
@@ -22,7 +21,6 @@ import (
 // ForwardProxyConfig holds dependencies for the forward proxy.
 type ForwardProxyConfig struct {
 	ProxyToken        string
-	AuthVersion       string
 	Router            *routing.Router
 	Pool              outbound.PoolAccessor
 	PlatformLookup    PlatformLookup
@@ -38,7 +36,6 @@ type ForwardProxyConfig struct {
 // authentication, HTTP request forwarding, and CONNECT tunneling.
 type ForwardProxy struct {
 	token             string
-	authVersion       config.AuthVersion
 	router            *routing.Router
 	pool              outbound.PoolAccessor
 	platformLookup    PlatformLookup
@@ -64,13 +61,8 @@ func NewForwardProxy(cfg ForwardProxyConfig) *ForwardProxy {
 	if transportPool == nil {
 		transportPool = NewOutboundTransportPool(transportCfg)
 	}
-	authVersion := config.NormalizeAuthVersion(cfg.AuthVersion)
-	if authVersion == "" {
-		authVersion = config.AuthVersionLegacyV0
-	}
 	return &ForwardProxy{
 		token:           cfg.ProxyToken,
-		authVersion:     authVersion,
 		router:          cfg.Router,
 		pool:            cfg.Pool,
 		platformLookup:  cfg.PlatformLookup,
@@ -107,58 +99,17 @@ func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *ForwardProxy) effectiveAuthVersion() config.AuthVersion {
-	if p == nil {
-		return config.AuthVersionLegacyV0
-	}
-	if p.authVersion == config.AuthVersionV1 {
-		return config.AuthVersionV1
-	}
-	return config.AuthVersionLegacyV0
-}
-
 // authenticate parses Proxy-Authorization and returns (platformName, account, error).
 func (p *ForwardProxy) authenticate(r *http.Request) (string, string, *ProxyError) {
-	if p.effectiveAuthVersion() == config.AuthVersionV1 {
-		return p.authenticateV1(r)
-	}
-	return p.authenticateLegacy(r)
-}
-
-func (p *ForwardProxy) authenticateLegacy(r *http.Request) (string, string, *ProxyError) {
-	auth := r.Header.Get("Proxy-Authorization")
-	credential, ok := parseProxyAuthorizationCredentialLegacy(auth)
-	result := authenticateCredentialLegacy(credential, ok, p.token, p.platformLookup)
-	if err := credentialProxyError(result); err != nil {
-		return "", "", err
-	}
-	return result.PlatformName, result.Account, nil
-}
-
-// parseProxyAuthorizationLegacy parses legacy Basic payload:
-// "PROXY_TOKEN:Platform:Account".
-//
-// This parser is intentionally legacy-only and must not be reused by V1 code.
-func parseProxyAuthorizationLegacy(auth string) (user string, pass string, ok bool) {
-	credential, ok := parseProxyAuthorizationCredentialLegacy(auth)
-	if !ok {
-		return "", "", false
-	}
-
-	// Legacy format: user:pass where user=PROXY_TOKEN, pass=Platform:Account.
-	// Split on first ":" to get user and pass.
-	colonIdx := strings.IndexByte(credential, ':')
-	if colonIdx < 0 {
-		return "", "", false
-	}
-	user = credential[:colonIdx]
-	pass = credential[colonIdx+1:]
-	return user, pass, true
+	return p.authenticateV1(r)
 }
 
 func (p *ForwardProxy) authenticateV1(r *http.Request) (string, string, *ProxyError) {
 	auth := r.Header.Get("Proxy-Authorization")
 	credential, ok := parseProxyAuthorizationCredentialV1(auth)
+	if requireProxyAuthInfo(r) && (!ok || !hasBasicUserInfo(credential)) {
+		return "", "", ErrAuthRequired
+	}
 	result := authenticateCredentialV1(credential, ok, p.token, p.platformLookup)
 	if err := credentialProxyError(result); err != nil {
 		return "", "", err
@@ -166,42 +117,17 @@ func (p *ForwardProxy) authenticateV1(r *http.Request) (string, string, *ProxyEr
 	return result.PlatformName, result.Account, nil
 }
 
-func parseProxyAuthorizationIdentityWhenAuthDisabledLegacy(auth string) (platName string, account string, ok bool) {
-	credential, ok := parseProxyAuthorizationCredentialLegacy(auth)
-	if !ok {
-		return "", "", false
-	}
-	platName, account = parseLegacyAuthDisabledIdentityCredential(credential)
-	return platName, account, true
+func requireProxyAuthInfo(r *http.Request) bool {
+	return r != nil && InboundPolicyFromContext(r.Context()).RequireProxyAuthInfo
 }
 
-// parseProxyAuthorizationCredentialLegacy decodes Basic credential for
-// LEGACY_V0 forward-auth flows.
-//
-// This function intentionally duplicates V1 decoding logic so legacy and V1
-// parsing paths remain structurally isolated for future legacy removal.
-func parseProxyAuthorizationCredentialLegacy(auth string) (string, bool) {
-	if auth == "" {
-		return "", false
-	}
-
-	// Expect "<scheme> <base64>"; scheme is case-insensitive per RFC.
-	authFields := strings.Fields(auth)
-	if len(authFields) != 2 || !strings.EqualFold(authFields[0], "Basic") {
-		return "", false
-	}
-	decoded, err := base64.StdEncoding.DecodeString(authFields[1])
-	if err != nil {
-		return "", false
-	}
-	return string(decoded), true
+func hasBasicUserInfo(credential string) bool {
+	separator := strings.LastIndexByte(credential, ':')
+	return separator > 0
 }
 
 // parseProxyAuthorizationCredentialV1 decodes Basic credential for V1
 // forward-auth flows.
-//
-// This function intentionally duplicates legacy decoding logic so V1 remains
-// independent from LEGACY_V0 parser implementation.
 func parseProxyAuthorizationCredentialV1(auth string) (string, bool) {
 	if auth == "" {
 		return "", false
@@ -313,7 +239,7 @@ func (p *ForwardProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		transport = p.outboundHTTPTransport(routed)
 	}
 	outReq := prepareForwardOutboundRequest(r)
-	upstreamTrace := newUpstreamRequestTrace()
+	upstreamTrace := newUpstreamRequestTrace(lifecycle.markFirstByteReceived)
 	outReq = outReq.WithContext(httptrace.WithClientTrace(outReq.Context(), upstreamTrace.clientTrace()))
 	pendingEgressHeaderBytes := headerWireLen(outReq.Header)
 	var egressBodyCounter *countingReadCloser
@@ -439,6 +365,7 @@ func (p *ForwardProxy) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 	lifecycle.setHTTPStatus(http.StatusOK)
 	relay := pumpPreparedTunnel(clientConn, clientBuf.Reader, session, tunnelPumpOptions{
 		requireBidirectionalTraffic: true,
+		onFirstIngressByte:          lifecycle.markFirstByteReceived,
 	})
 	lifecycle.addIngressBytes(relay.ingressBytes)
 	lifecycle.addEgressBytes(relay.egressBytes)

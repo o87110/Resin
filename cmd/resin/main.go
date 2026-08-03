@@ -31,6 +31,8 @@ import (
 	"github.com/Resinat/Resin/internal/topology"
 )
 
+const authMigrationGuideURL = "https://github.com/Resinat/Resin/blob/master/doc/v1.0.0-migration-guide.md"
+
 type topologyRuntime struct {
 	subManager       *topology.SubscriptionManager
 	pool             *topology.GlobalNodePool
@@ -84,17 +86,6 @@ func startupWarnf(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", message)
 	}
 }
-
-func authVersionStartupWarning(authVersion config.AuthVersion) string {
-	if authVersion != config.AuthVersionLegacyV0 {
-		return ""
-	}
-	return fmt.Sprintf(
-		"RESIN_AUTH_VERSION=LEGACY_V0 enables legacy auth compatibility and will be removed in a future release. Migrate to V1. Migration guide: %s",
-		config.AuthMigrationGuideURL,
-	)
-}
-
 func loadRuntimeConfig(engine *state.StateEngine) *config.RuntimeConfig {
 	runtimeCfg, ver, err := engine.GetSystemConfig()
 	if err != nil {
@@ -394,13 +385,11 @@ func bootstrapTopology(
 	if err != nil {
 		return fmt.Errorf("load platforms: %w", err)
 	}
-	if envCfg != nil && envCfg.AuthVersion == config.AuthVersionV1 {
-		if err := validatePersistedPlatformNamesForV1(dbPlats); err != nil {
-			return fmt.Errorf("validate platform names for V1: %w", err)
-		}
-		if err := validatePersistedPlatformProxyTokensForV1(dbPlats); err != nil {
-			return fmt.Errorf("validate platform proxy tokens for V1: %w", err)
-		}
+	if err := validatePersistedPlatformNamesForV1(dbPlats); err != nil {
+		return fmt.Errorf("validate platform names for V1: %w", err)
+	}
+	if err := validatePersistedPlatformProxyTokensForV1(dbPlats); err != nil {
+		return fmt.Errorf("validate platform proxy tokens for V1: %w", err)
 	}
 	if err := ensureDefaultPlatform(engine, envCfg, dbPlats); err != nil {
 		return fmt.Errorf("ensure default platform: %w", err)
@@ -430,10 +419,9 @@ func validatePersistedPlatformNamesForV1(platformsInDB []model.Platform) error {
 
 	if len(invalidPlatformNames) > 0 {
 		return fmt.Errorf(
-			"%d platform(s) are incompatible with RESIN_AUTH_VERSION=V1: %s. Platform name rules: must be non-empty; must not be reserved name; must not contain any of \".:|/\\\\@?#%%~\"; must not contain spaces, tabs, newlines, or carriage returns. Please rename these platforms; you can temporarily start with RESIN_AUTH_VERSION=LEGACY_V0, rename them, then switch back to V1. Migration guide: %s",
+			"%d platform(s) are incompatible with V1: %s. Platform name rules: must be non-empty; must not be reserved name; must not contain any of \".:|/\\\\@?#%%~\"; must not contain spaces, tabs, newlines, or carriage returns. Use a Resin release that supports LEGACY_V0 to rename these platforms before upgrading. Migration guide: https://github.com/Resinat/Resin/blob/master/doc/v1.0.0-migration-guide.md",
 			len(invalidPlatformNames),
 			strings.Join(invalidPlatformNames, ", "),
-			config.AuthMigrationGuideURL,
 		)
 	}
 	return nil
@@ -456,10 +444,10 @@ func validatePersistedPlatformProxyTokensForV1(platformsInDB []model.Platform) e
 
 	if len(invalidPlatformNames) > 0 {
 		return fmt.Errorf(
-			"%d platform proxy token(s) are incompatible with RESIN_AUTH_VERSION=V1: %s. Proxy token rules: must be empty or V1-compatible; must not be reserved keyword api, healthz, ui; must not contain any of \".:|/\\\\@?#%%~\"; must not contain spaces, tabs, newlines, or carriage returns. Please update these platform proxy tokens; you can temporarily start with RESIN_AUTH_VERSION=LEGACY_V0, update them, then switch back to V1. Migration guide: %s",
+			"%d platform proxy token(s) are incompatible with V1: %s. Proxy token rules: must be empty or V1-compatible; must not be reserved keyword api, healthz, ui; must not contain any of \".:|/\\\\@?#%%~\"; must not contain spaces, tabs, newlines, or carriage returns. Use a Resin release that supports LEGACY_V0 to update these tokens before upgrading. Migration guide: %s",
 			len(invalidPlatformNames),
 			strings.Join(invalidPlatformNames, ", "),
-			config.AuthMigrationGuideURL,
+			authMigrationGuideURL,
 		)
 	}
 	return nil

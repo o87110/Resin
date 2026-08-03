@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Resinat/Resin/internal/config"
 	"github.com/Resinat/Resin/internal/model"
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/platform"
@@ -167,11 +166,11 @@ func registerDefaultPlatformForProxyE2E(t testing.TB, env *proxyE2EEnv) {
 }
 
 func TestSocks5Handler_ReadMethodSelection_PrefersUserPassWhenTokenEmpty(t *testing.T) {
-	handler := &Socks5Handler{authVer: config.AuthVersionV1}
+	handler := &Socks5Handler{}
 
 	method, err := handler.readMethodSelection(bytes.NewReader([]byte{
 		socks5Version, 0x02, socks5AuthNone, socks5AuthUser,
-	}))
+	}), false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -181,11 +180,25 @@ func TestSocks5Handler_ReadMethodSelection_PrefersUserPassWhenTokenEmpty(t *test
 }
 
 func TestSocks5Handler_ReadMethodSelection_RejectsMissingUserPassWhenTokenConfigured(t *testing.T) {
-	handler := &Socks5Handler{token: "tok", authVer: config.AuthVersionV1}
+	handler := &Socks5Handler{token: "tok"}
 
 	method, err := handler.readMethodSelection(bytes.NewReader([]byte{
 		socks5Version, 0x01, socks5AuthNone,
-	}))
+	}), false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if method != 0xFF {
+		t.Fatalf("method: got 0x%02x, want 0xFF", method)
+	}
+}
+
+func TestSocks5Handler_ReadMethodSelection_RejectsNoAuthWhenEndpointRequiresIdentity(t *testing.T) {
+	handler := &Socks5Handler{}
+
+	method, err := handler.readMethodSelection(bytes.NewReader([]byte{
+		socks5Version, 0x01, socks5AuthNone,
+	}), true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -196,13 +209,12 @@ func TestSocks5Handler_ReadMethodSelection_RejectsMissingUserPassWhenTokenConfig
 
 func TestSocks5Handler_ReadMethodSelection_RejectsMissingUserPassWhenDefaultPlatformTokenConfigured(t *testing.T) {
 	handler := &Socks5Handler{
-		authVer:  config.AuthVersionV1,
 		platLook: newMockPlatformLookup(mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, "default-token")),
 	}
 
 	method, err := handler.readMethodSelection(bytes.NewReader([]byte{
 		socks5Version, 0x01, socks5AuthNone,
-	}))
+	}), false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -212,10 +224,10 @@ func TestSocks5Handler_ReadMethodSelection_RejectsMissingUserPassWhenDefaultPlat
 }
 
 func TestSocks5Handler_Authenticate_V1UsesHTTPStyleCredentials(t *testing.T) {
-	handler := &Socks5Handler{token: "tok", authVer: config.AuthVersionV1}
+	handler := &Socks5Handler{token: "tok"}
 	rw := bytes.NewBuffer(socks5UserPassPayload("plat.user", "tok"))
 
-	plat, acct, err := handler.authenticate(rw)
+	plat, acct, err := handler.authenticate(rw, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -229,8 +241,7 @@ func TestSocks5Handler_Authenticate_V1UsesHTTPStyleCredentials(t *testing.T) {
 
 func TestSocks5Handler_Authenticate_V1PlatformTokenOverridesGlobal(t *testing.T) {
 	handler := &Socks5Handler{
-		token:   "global-token",
-		authVer: config.AuthVersionV1,
+		token: "global-token",
 		platLook: newMockPlatformLookup(
 			mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, ""),
 			mockAuthPlatform("plat-1", "PlatOne", "platform-token"),
@@ -239,7 +250,7 @@ func TestSocks5Handler_Authenticate_V1PlatformTokenOverridesGlobal(t *testing.T)
 	}
 
 	okRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne.user", "platform-token"))
-	plat, acct, err := handler.authenticate(okRW)
+	plat, acct, err := handler.authenticate(okRW, false)
 	if err != nil {
 		t.Fatalf("platform token should authenticate: %v", err)
 	}
@@ -248,20 +259,19 @@ func TestSocks5Handler_Authenticate_V1PlatformTokenOverridesGlobal(t *testing.T)
 	}
 
 	globalRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne.user", "global-token"))
-	if _, _, err := handler.authenticate(globalRW); err == nil {
+	if _, _, err := handler.authenticate(globalRW, false); err == nil {
 		t.Fatal("global token should fail for platform override")
 	}
 
 	fallbackRW := bytes.NewBuffer(socks5UserPassPayload("PlatTwo.user", "global-token"))
-	if _, _, err := handler.authenticate(fallbackRW); err != nil {
+	if _, _, err := handler.authenticate(fallbackRW, false); err != nil {
 		t.Fatalf("global token should authenticate platform without override: %v", err)
 	}
 }
 
 func TestSocks5Handler_Authenticate_V1PlatformTokenWithEmptyGlobalToken(t *testing.T) {
 	handler := &Socks5Handler{
-		token:   "",
-		authVer: config.AuthVersionV1,
+		token: "",
 		platLook: newMockPlatformLookup(
 			mockAuthPlatform(platform.DefaultPlatformID, platform.DefaultPlatformName, ""),
 			mockAuthPlatform("plat-1", "PlatOne", "platform-token"),
@@ -269,7 +279,7 @@ func TestSocks5Handler_Authenticate_V1PlatformTokenWithEmptyGlobalToken(t *testi
 	}
 
 	okRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne.user", "platform-token"))
-	plat, acct, err := handler.authenticate(okRW)
+	plat, acct, err := handler.authenticate(okRW, false)
 	if err != nil {
 		t.Fatalf("platform token should authenticate: %v", err)
 	}
@@ -278,7 +288,7 @@ func TestSocks5Handler_Authenticate_V1PlatformTokenWithEmptyGlobalToken(t *testi
 	}
 
 	colonRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne:user", "platform-token"))
-	plat, acct, err = handler.authenticate(colonRW)
+	plat, acct, err = handler.authenticate(colonRW, false)
 	if err != nil {
 		t.Fatalf("colon platform token should authenticate: %v", err)
 	}
@@ -287,32 +297,16 @@ func TestSocks5Handler_Authenticate_V1PlatformTokenWithEmptyGlobalToken(t *testi
 	}
 
 	wrongRW := bytes.NewBuffer(socks5UserPassPayload("PlatOne:user", "wrong-token"))
-	if _, _, err := handler.authenticate(wrongRW); err == nil {
+	if _, _, err := handler.authenticate(wrongRW, false); err == nil {
 		t.Fatal("wrong platform token should fail")
 	}
 }
 
-func TestSocks5Handler_Authenticate_LegacyUsesHTTPStyleCredentials(t *testing.T) {
-	handler := &Socks5Handler{token: "tok", authVer: config.AuthVersionLegacyV0}
-	rw := bytes.NewBuffer(socks5UserPassPayload("tok", "plat:acct"))
-
-	plat, acct, err := handler.authenticate(rw)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if plat != "plat" || acct != "acct" {
-		t.Fatalf("got plat=%q acct=%q, want plat=%q acct=%q", plat, acct, "plat", "acct")
-	}
-	if got := rw.Bytes(); !bytes.Equal(got, []byte{0x01, 0x00}) {
-		t.Fatalf("auth reply: got %v, want %v", got, []byte{0x01, 0x00})
-	}
-}
-
 func TestSocks5Handler_Authenticate_V1WithoutTokenParsesOptionalIdentity(t *testing.T) {
-	handler := &Socks5Handler{authVer: config.AuthVersionV1}
+	handler := &Socks5Handler{}
 	rw := bytes.NewBuffer(socks5UserPassPayload("my-platform.account-a", ""))
 
-	plat, acct, err := handler.authenticate(rw)
+	plat, acct, err := handler.authenticate(rw, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -330,11 +324,33 @@ func TestSocks5Handler_Authenticate_V1WithoutTokenParsesOptionalIdentity(t *test
 	}
 }
 
+func TestSocks5Handler_Authenticate_RequiredIdentityRejectsEmptyCredentials(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		user string
+		pass string
+	}{
+		{name: "empty username", pass: "unused"},
+		{name: "empty password", user: "platform.account"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := &Socks5Handler{}
+			rw := bytes.NewBuffer(socks5UserPassPayload(tt.user, tt.pass))
+			if _, _, err := handler.authenticate(rw, true); err == nil {
+				t.Fatal("expected authentication failure")
+			}
+			if got := rw.Bytes(); !bytes.Equal(got, []byte{0x01, 0x01}) {
+				t.Fatalf("auth reply: got %v, want %v", got, []byte{0x01, 0x01})
+			}
+		})
+	}
+}
+
 func TestSocks5Handler_Authenticate_V1RejectsLegacyCredentialShape(t *testing.T) {
-	handler := &Socks5Handler{token: "tok", authVer: config.AuthVersionV1}
+	handler := &Socks5Handler{token: "tok"}
 	rw := bytes.NewBuffer(socks5UserPassPayload("tok", "plat:acct"))
 
-	_, _, err := handler.authenticate(rw)
+	_, _, err := handler.authenticate(rw, false)
 	if err == nil {
 		t.Fatal("expected authentication failure")
 	}
@@ -366,13 +382,12 @@ func TestSocks5Handler_E2EConnectSuccess(t *testing.T) {
 	}()
 
 	handler := NewSocks5Handler(Socks5HandlerConfig{
-		ProxyToken:  "tok",
-		AuthVersion: string(config.AuthVersionV1),
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      health,
-		Events:      emitter,
-		Timeout:     time.Second,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     emitter,
+		Timeout:    time.Second,
 	})
 
 	serverConn, clientConn := net.Pipe()
@@ -496,7 +511,6 @@ func TestSocks5Handler_CONNECTBypassDialsDirect(t *testing.T) {
 
 	handler := NewSocks5Handler(Socks5HandlerConfig{
 		ProxyToken:       "tok",
-		AuthVersion:      string(config.AuthVersionV1),
 		Events:           emitter,
 		Timeout:          time.Second,
 		ProxyBypassRules: []string{"127.*"},
@@ -629,13 +643,12 @@ func TestSocks5Handler_E2EConnectFailoverToSameIPCandidate(t *testing.T) {
 	}
 
 	handler := NewSocks5Handler(Socks5HandlerConfig{
-		ProxyToken:  "tok",
-		AuthVersion: string(config.AuthVersionV1),
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      health,
-		Events:      emitter,
-		Timeout:     time.Second,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     emitter,
+		Timeout:    time.Second,
 	})
 
 	serverConn, clientConn := net.Pipe()
@@ -753,13 +766,12 @@ func TestSocks5Handler_SOCKS5RouteFailureReturnsFailureReply(t *testing.T) {
 
 	health := &mockHealthRecorder{}
 	handler := NewSocks5Handler(Socks5HandlerConfig{
-		ProxyToken:  "tok",
-		AuthVersion: string(config.AuthVersionV1),
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      health,
-		Events:      newMockEventEmitter(),
-		Timeout:     time.Second,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     newMockEventEmitter(),
+		Timeout:    time.Second,
 	})
 
 	conn := newScriptedConn(bytes.Join([][]byte{
@@ -792,13 +804,12 @@ func TestSocks5Handler_SOCKS5DialFailureReturnsFailureReplyAndMarksNodeFailure(t
 
 	health := &mockHealthRecorder{}
 	handler := NewSocks5Handler(Socks5HandlerConfig{
-		ProxyToken:  "tok",
-		AuthVersion: string(config.AuthVersionV1),
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      health,
-		Events:      newMockEventEmitter(),
-		Timeout:     time.Second,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     newMockEventEmitter(),
+		Timeout:    time.Second,
 	})
 
 	conn := newScriptedConn(bytes.Join([][]byte{
@@ -836,13 +847,12 @@ func TestSocks5Handler_SOCKS5CanceledDialClosesWithoutReplyOrHealthPenalty(t *te
 
 	health := &mockHealthRecorder{}
 	handler := NewSocks5Handler(Socks5HandlerConfig{
-		ProxyToken:  "tok",
-		AuthVersion: string(config.AuthVersionV1),
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      health,
-		Events:      newMockEventEmitter(),
-		Timeout:     time.Second,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     newMockEventEmitter(),
+		Timeout:    time.Second,
 	})
 
 	conn := newScriptedConn(bytes.Join([][]byte{
@@ -875,13 +885,12 @@ func TestSocks5Handler_SOCKS5FailureReplyWriteFailureStillCloses(t *testing.T) {
 	env.pool.NotifyNodeDirty(hash)
 
 	handler := NewSocks5Handler(Socks5HandlerConfig{
-		ProxyToken:  "tok",
-		AuthVersion: string(config.AuthVersionV1),
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      &mockHealthRecorder{},
-		Events:      newMockEventEmitter(),
-		Timeout:     time.Second,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     &mockHealthRecorder{},
+		Events:     newMockEventEmitter(),
+		Timeout:    time.Second,
 	})
 
 	conn := newScriptedConn(bytes.Join([][]byte{
@@ -918,13 +927,12 @@ func TestSocks5Handler_SOCKS5SuccessReplyWriteFailureDoesNotMarkNodeFailure(t *t
 	}()
 
 	handler := NewSocks5Handler(Socks5HandlerConfig{
-		ProxyToken:  "tok",
-		AuthVersion: string(config.AuthVersionV1),
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      health,
-		Events:      newMockEventEmitter(),
-		Timeout:     time.Second,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     newMockEventEmitter(),
+		Timeout:    time.Second,
 	})
 
 	conn := newScriptedConn(bytes.Join([][]byte{

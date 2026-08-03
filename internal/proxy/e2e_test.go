@@ -182,7 +182,7 @@ func TestForwardProxy_E2EHTTPSuccess(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, upstream.URL+"/v1/ping?q=1", nil)
-	req.Header.Set("Proxy-Authorization", basicAuth("tok", "plat"))
+	req.Header.Set("Proxy-Authorization", basicAuth("plat", "tok"))
 	req.Header.Set("X-Test", "1")
 	w := httptest.NewRecorder()
 
@@ -231,7 +231,7 @@ func TestForwardProxy_E2EHTTPBypassDialsDirect(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, upstream.URL+"/direct", nil)
-	req.Header.Set("Proxy-Authorization", basicAuth("tok", "plat"))
+	req.Header.Set("Proxy-Authorization", basicAuth("plat", "tok"))
 	w := httptest.NewRecorder()
 
 	fp.ServeHTTP(w, req)
@@ -273,7 +273,7 @@ func TestForwardProxy_E2EHTTPDialTimeout_ZeroEgress(t *testing.T) {
 
 	body := strings.Repeat("a", 256*1024)
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/upload", strings.NewReader(body))
-	req.Header.Set("Proxy-Authorization", basicAuth("tok", "plat"))
+	req.Header.Set("Proxy-Authorization", basicAuth("plat", "tok"))
 	req.Header.Set("Content-Type", "application/octet-stream")
 	w := httptest.NewRecorder()
 
@@ -317,7 +317,7 @@ func TestForwardProxy_E2EHTTPClientCanceledBeforeResponse(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/v1/cancel", nil)
-	req.Header.Set("Proxy-Authorization", basicAuth("tok", "plat"))
+	req.Header.Set("Proxy-Authorization", basicAuth("plat", "tok"))
 	ctx, cancel := context.WithCancel(req.Context())
 	cancel()
 	req = req.WithContext(ctx)
@@ -787,7 +787,7 @@ func TestForwardProxy_CONNECTTunnelSemantics(t *testing.T) {
 		"CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: %s\r\n\r\n",
 		targetAddr,
 		targetAddr,
-		basicAuth("tok", "plat"),
+		basicAuth("plat", "tok"),
 	)
 	if _, err := clientConn.Write([]byte(req)); err != nil {
 		t.Fatalf("write connect request: %v", err)
@@ -915,12 +915,11 @@ func TestForwardProxy_CONNECTFailoverToSameIPCandidate(t *testing.T) {
 	}
 
 	fp := NewForwardProxy(ForwardProxyConfig{
-		ProxyToken:  "tok",
-		AuthVersion: "V1",
-		Router:      env.router,
-		Pool:        env.pool,
-		Health:      health,
-		Events:      emitter,
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     emitter,
 	})
 	proxySrv := httptest.NewServer(fp)
 	defer proxySrv.Close()
@@ -1081,7 +1080,7 @@ func TestForwardProxy_CONNECTClientCanceledBeforeResponse(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodConnect, "http://example.com:443", nil)
 	req.Host = "example.com:443"
-	req.Header.Set("Proxy-Authorization", basicAuth("tok", "plat"))
+	req.Header.Set("Proxy-Authorization", basicAuth("plat", "tok"))
 	ctx, cancel := context.WithCancel(req.Context())
 	cancel()
 	req = req.WithContext(ctx)
@@ -1101,6 +1100,63 @@ func TestForwardProxy_CONNECTClientCanceledBeforeResponse(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if health.resultCalls.Load() != 0 {
 		t.Fatalf("client-canceled CONNECT should not record health result, got %d calls", health.resultCalls.Load())
+	}
+}
+
+func TestForwardProxy_CONNECTResponseFlushFailureDoesNotPenalizeNode(t *testing.T) {
+	env := newProxyE2EEnv(t)
+	emitter := newMockEventEmitter()
+	health := &mockHealthRecorder{}
+
+	upstreamConn, upstreamPeer := net.Pipe()
+	defer upstreamPeer.Close()
+
+	setProxyE2EOutboundDialFunc(t, env, func(context.Context, string, M.Socksaddr) (net.Conn, error) {
+		return upstreamConn, nil
+	})
+
+	fp := NewForwardProxy(ForwardProxyConfig{
+		ProxyToken: "tok",
+		Router:     env.router,
+		Pool:       env.pool,
+		Health:     health,
+		Events:     emitter,
+	})
+
+	req := httptest.NewRequest(http.MethodConnect, "http://example.com:443", nil)
+	req.Host = "example.com:443"
+	req.Header.Set("Proxy-Authorization", basicAuth("plat", "tok"))
+
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	failingConn := &failOnWriteConn{Conn: serverConn, failAt: 1}
+	w := &hijackTestResponseWriter{
+		conn: failingConn,
+		rw:   bufio.NewReadWriter(bufio.NewReader(failingConn), bufio.NewWriter(failingConn)),
+	}
+
+	fp.ServeHTTP(w, req)
+
+	select {
+	case logEv := <-emitter.logCh:
+		if logEv.NetOK {
+			t.Fatal("CONNECT response flush failure should log net_ok=false")
+		}
+		if logEv.ResinError != ErrUpstreamRequestFailed.ResinError {
+			t.Fatalf("ResinError: got %q, want %q", logEv.ResinError, ErrUpstreamRequestFailed.ResinError)
+		}
+		if logEv.UpstreamStage != "connect_client_response_flush" {
+			t.Fatalf("UpstreamStage: got %q, want %q", logEv.UpstreamStage, "connect_client_response_flush")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("expected CONNECT log event")
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	if health.resultCalls.Load() != 0 {
+		t.Fatalf("CONNECT response flush failure should not record health result, got %d calls", health.resultCalls.Load())
 	}
 }
 
@@ -1147,7 +1203,7 @@ func TestForwardProxy_CONNECTZeroTrafficMarkedFailed(t *testing.T) {
 		"CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: %s\r\n\r\n",
 		targetAddr,
 		targetAddr,
-		basicAuth("tok", "plat"),
+		basicAuth("plat", "tok"),
 	)
 	if _, err := clientConn.Write([]byte(req)); err != nil {
 		t.Fatalf("write connect request: %v", err)
@@ -1251,7 +1307,7 @@ func TestForwardProxy_CONNECTHalfTrafficNotMarkedZeroTraffic(t *testing.T) {
 		"CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: %s\r\n\r\n",
 		targetAddr,
 		targetAddr,
-		basicAuth("tok", "plat"),
+		basicAuth("plat", "tok"),
 	)
 	if _, err := clientConn.Write([]byte(req)); err != nil {
 		t.Fatalf("write connect request: %v", err)

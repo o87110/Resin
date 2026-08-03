@@ -7,9 +7,9 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
-	"github.com/Resinat/Resin/internal/config"
 	"github.com/Resinat/Resin/internal/netutil"
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/outbound"
@@ -50,7 +50,6 @@ const (
 // Socks5Handler handles SOCKS5 inbound connections.
 type Socks5Handler struct {
 	token       string
-	authVer     config.AuthVersion
 	router      *routing.Router
 	pool        outbound.PoolAccessor
 	platLook    PlatformLookup
@@ -66,7 +65,6 @@ type Socks5Handler struct {
 // Socks5HandlerConfig holds dependencies for the SOCKS5 handler.
 type Socks5HandlerConfig struct {
 	ProxyToken          string
-	AuthVersion         string
 	Router              *routing.Router
 	Pool                outbound.PoolAccessor
 	PlatformLookup      PlatformLookup
@@ -84,17 +82,12 @@ func NewSocks5Handler(cfg Socks5HandlerConfig) *Socks5Handler {
 	if ev == nil {
 		ev = NoOpEventEmitter{}
 	}
-	authVer := config.NormalizeAuthVersion(cfg.AuthVersion)
-	if authVer == "" {
-		authVer = config.AuthVersionLegacyV0
-	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 3 * time.Second
 	}
 	return &Socks5Handler{
 		token:               cfg.ProxyToken,
-		authVer:             authVer,
 		router:              cfg.Router,
 		pool:                cfg.Pool,
 		platLook:            cfg.PlatformLookup,
@@ -114,6 +107,9 @@ func (h *Socks5Handler) ServeConn(conn net.Conn) {
 
 // ServeConnContext handles a single SOCKS5 connection bound to a caller context.
 func (h *Socks5Handler) ServeConnContext(baseCtx context.Context, conn net.Conn) {
+	if conn == nil {
+		return
+	}
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
@@ -137,7 +133,8 @@ func (h *Socks5Handler) ServeConnContext(baseCtx context.Context, conn net.Conn)
 	}
 
 	// Phase 1: Method selection.
-	method, err := h.readMethodSelection(conn)
+	requireAuthInfo := InboundPolicyFromContext(baseCtx).RequireProxyAuthInfo
+	method, err := h.readMethodSelection(conn, requireAuthInfo)
 	if err != nil {
 		return
 	}
@@ -152,7 +149,7 @@ func (h *Socks5Handler) ServeConnContext(baseCtx context.Context, conn net.Conn)
 	// Phase 2: Authentication.
 	var platName, account string
 	if method == socks5AuthUser {
-		platName, account, err = h.authenticate(conn)
+		platName, account, err = h.authenticate(conn, requireAuthInfo)
 		if err != nil {
 			return
 		}
@@ -266,7 +263,11 @@ func (h *Socks5Handler) ServeConnSOCKS4(conn net.Conn) {
 
 // ServeConnSOCKS4Context handles a single SOCKS4a connection bound to a caller context.
 func (h *Socks5Handler) ServeConnSOCKS4Context(baseCtx context.Context, conn net.Conn) {
-	if !h.allowInsecureSOCKS4 || effectiveProxyToken(h.token, h.platLook, "") != "" {
+	if conn == nil {
+		return
+	}
+	if !h.allowInsecureSOCKS4 || effectiveProxyToken(h.token, h.platLook, "") != "" ||
+		InboundPolicyFromContext(baseCtx).RequireProxyAuthInfo {
 		h.writeSOCKS4RejectAndClose(conn)
 		return
 	}
@@ -444,6 +445,7 @@ func (h *Socks5Handler) relayPreparedSOCKSTunnel(
 		zeroTrafficStage:            "socks_zero_traffic",
 		noIngressStage:              "socks_no_ingress_traffic",
 		noEgressStage:               "socks_no_egress_traffic",
+		onFirstIngressByte:          lifecycle.markFirstByteReceived,
 	})
 	lifecycle.addIngressBytes(relay.ingressBytes)
 	lifecycle.addEgressBytes(relay.egressBytes)
@@ -476,9 +478,10 @@ func proxyErrorToSOCKS5Reply(pe *ProxyError) byte {
 
 // socks5Lifecycle is a lightweight lifecycle tracker for SOCKS connections.
 type socks5Lifecycle struct {
-	events   EventEmitter
-	finished RequestFinishedEvent
-	log      RequestLogEntry
+	events        EventEmitter
+	finished      RequestFinishedEvent
+	log           RequestLogEntry
+	firstByteOnce sync.Once
 }
 
 func (l *socks5Lifecycle) finish() {
@@ -490,6 +493,15 @@ func (l *socks5Lifecycle) finish() {
 }
 
 func (l *socks5Lifecycle) setHTTPStatus(code int) { l.log.HTTPStatus = code }
+
+func (l *socks5Lifecycle) markFirstByteReceived() {
+	if l == nil {
+		return
+	}
+	l.firstByteOnce.Do(func() {
+		l.log.FirstByteDurationNs = time.Since(time.Unix(0, l.log.StartedAtNs)).Nanoseconds()
+	})
+}
 
 func (l *socks5Lifecycle) setProxyError(pe *ProxyError) {
 	if pe == nil {
@@ -543,7 +555,7 @@ func (l *socks5Lifecycle) setRouteResult(result routing.RouteResult) {
 
 // readMethodSelection reads the SOCKS5 method selection message and selects
 // the method Resin should use for this connection.
-func (h *Socks5Handler) readMethodSelection(r io.Reader) (byte, error) {
+func (h *Socks5Handler) readMethodSelection(r io.Reader, requireAuthInfo bool) (byte, error) {
 	buf := make([]byte, 2)
 	if _, err := io.ReadFull(r, buf); err != nil {
 		return 0, fmt.Errorf("socks5: read version/method count: %w", err)
@@ -570,7 +582,7 @@ func (h *Socks5Handler) readMethodSelection(r io.Reader) (byte, error) {
 		}
 	}
 
-	if effectiveProxyToken(h.token, h.platLook, "") != "" {
+	if effectiveProxyToken(h.token, h.platLook, "") != "" || requireAuthInfo {
 		if hasUser {
 			return socks5AuthUser, nil
 		}
@@ -595,7 +607,7 @@ func (h *Socks5Handler) writeMethodSelection(w io.Writer, method byte) {
 // authenticate performs RFC 1929 username/password sub-negotiation and maps
 // the negotiated username/password pair to the same identity semantics as the
 // HTTP forward proxy.
-func (h *Socks5Handler) authenticate(rw io.ReadWriter) (string, string, error) {
+func (h *Socks5Handler) authenticate(rw io.ReadWriter, requireAuthInfo bool) (string, string, error) {
 	buf := make([]byte, 2)
 	if _, err := io.ReadFull(rw, buf); err != nil {
 		h.writeUserPassStatus(rw, 0x01)
@@ -623,19 +635,13 @@ func (h *Socks5Handler) authenticate(rw io.ReadWriter) (string, string, error) {
 
 	username := string(uname)
 	password := string(passwd)
+	if requireAuthInfo && (username == "" || password == "") {
+		h.writeUserPassStatus(rw, 0x01)
+		return "", "", fmt.Errorf("socks5: endpoint requires proxy auth info")
+	}
 	credential := username + ":" + password
 
-	if h.authVer == config.AuthVersionV1 {
-		result := authenticateCredentialV1(credential, true, h.token, h.platLook)
-		if result.Status != proxyCredentialOK {
-			h.writeUserPassStatus(rw, 0x01)
-			return "", "", fmt.Errorf("socks5: authentication failed")
-		}
-		h.writeUserPassStatus(rw, 0x00)
-		return result.PlatformName, result.Account, nil
-	}
-
-	result := authenticateCredentialLegacy(credential, true, h.token, h.platLook)
+	result := authenticateCredentialV1(credential, true, h.token, h.platLook)
 	if result.Status != proxyCredentialOK {
 		h.writeUserPassStatus(rw, 0x01)
 		return "", "", fmt.Errorf("socks5: authentication failed")
