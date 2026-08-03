@@ -25,7 +25,8 @@
 - **海量接管**：轻松管理十万级规模的代理节点。高性能，原生支持高并发。
 - **智能调度与熔断**：全自动的 **被动+主动** 健康探测、出口 IP 探测、延迟分析，精准剔除坏节点。采用 P2C 算法结合按域名的延迟加权评分，智能选择最优节点。
 - **业务友好的粘性代理**：让同一业务账号优先绑定同一出口 IP；当 `SOCKS5` / `HTTP CONNECT` 的建连阶段遇到异常节点时，会按“同 IP 优先、再逐层下探”的顺序快速切换候选节点，在多数场景下减少业务波动。
-- **双模接入**：同时支持标准正向代理（HTTP Proxy / SOCKS5）与 URL 反向代理（Reverse Proxy）。
+- **多种接入方式**：同时支持 HTTP 正向代理、SOCKS5 正向代理与 URL 反向代理，适配不同客户端与集成形态。
+- **多接入点管理**：可在 WebUI 热添加监听端口，并分别控制每个端口是否开放管理页面、HTTP 正向代理、HTTP 反向代理和 SOCKS5。
 - **可观测性**：提供详细的性能指标与日志记录，快速掌控全局（可视化 Web 管理后台）。结构化请求日志支持按平台、账号、目标站点等维度查询与审计；`SOCKS5` / `HTTP CONNECT` 还会额外记录建连切换的尝试链路。
 - **简单与强大兼得**：开箱即用的默认配置与深度自定义功能。无论你是只需几分钟跑通简单场景的个人使用者，还是需要高并发与高可用性的企业级团队，Resin 都能游刃有余。
 - **跨订阅智能去重**：不同订阅中配置相同的节点自动合并，共享健康状态，避免重复探测。
@@ -81,7 +82,6 @@ services:
     container_name: resin
     restart: unless-stopped
     environment:
-      RESIN_AUTH_VERSION: "V1" # 必填：LEGACY_V0 或 V1
       RESIN_ADMIN_TOKEN: "admin123" # 修改为你的管理后台密码
       RESIN_PROXY_TOKEN: "my-token" # 修改为你的代理密码
       RESIN_LISTEN_ADDRESS: 0.0.0.0
@@ -94,6 +94,8 @@ services:
       - ./data/log:/var/log/resin
 ```
 运行 `docker compose up -d` 启动服务。
+
+自定义接入点端口还必须能从容器外访问。Docker 无法为已运行容器动态增加端口映射，因此请在 `ports` 中提前映射所需端口范围（例如 `"2300-2399:2300-2399"`），或在适合的环境中使用 host 网络。
 
 *(如果你不想使用 Docker，请跳转文末查看 [其他部署方式](#其他部署方式))*
 
@@ -110,10 +112,12 @@ services:
 
 ### 简单接入代理
 如果你只需要一个高性能、大容量、且会自动健康管理的通用代理池，Resin 开箱即用。
-启动 Resin 服务后，给你的应用程序接入 `http://127.0.0.1:2260` 代理即可。  
-同一个 `RESIN_PORT` 同时支持 HTTP Proxy 与 SOCKS5；如果你的客户端更适合 SOCKS5，只需要把代理地址改成 `socks5://127.0.0.1:2260` 或 `socks5h://127.0.0.1:2260`。
-如果你不想设置代理密码，请将环境变量显式设为空字符串：`RESIN_PROXY_TOKEN=""`（变量必须定义）。此时可直接接入 `http://127.0.0.1:2260`。下面是使用 curl 的一个例子：
+启动 Resin 服务后，同一个 `RESIN_PORT` 可接入 HTTP 正向代理、SOCKS5 正向代理和反向代理；可按客户端能力使用 `http://127.0.0.1:2260`、`socks5://127.0.0.1:2260` 或 `socks5h://127.0.0.1:2260`。
+如果你不想设置代理密码，请将环境变量显式设为空字符串：`RESIN_PROXY_TOKEN=""`（变量必须定义）。
 SOCKS4 默认关闭；仅当 `RESIN_ALLOW_INSECURE_SOCKS4=true` 且 `RESIN_PROXY_TOKEN=""` 时才允许使用。
+通过二进制文件或源码运行时，Resin 也会在读取配置前自动加载当前工作目录下的 `.env` 文件；已经由系统或 shell 设置的环境变量优先级高于 `.env`。
+
+HTTP 正向代理例子：
 
 
 ```bash
@@ -122,13 +126,15 @@ curl -x http://127.0.0.1:2260 \
   https://api.ipify.org
 ```
 
-如果你想用 SOCKS5，同样接入这个端口即可：
+SOCKS5 正向代理例子：
 
 ```bash
 curl -x socks5h://127.0.0.1:2260 \
   --proxy-user ":my-token" \
   https://api.ipify.org
 ```
+
+当 `RESIN_PROXY_TOKEN=""` 时，SOCKS5 也允许无认证接入。
 
 如果你的客户端支持修改服务的 `BASE_URL`，你也可以尝试反向代理接入。URL 格式为：`/令牌/Platform(可选).Account(可选)/协议/目标地址`。例如，你可以通过下面的 curl 命令通过 Resin 访问 `https://api.ipify.org`。
 
@@ -222,10 +228,9 @@ curl http://127.0.0.1:2260/my-token/MyPlatform/https/api.ipify.org
 
 ### 粘性代理接入格式
 
-#### 方式一：正向代理接入 (HTTP Proxy / SOCKS5)
-当 `RESIN_AUTH_VERSION=V1` 时，认证身份格式为：`Platform.Account:RESIN_PROXY_TOKEN`。  
+#### 方式一：正向代理接入（HTTP Proxy / SOCKS5）
+HTTP 正向代理与 SOCKS5 正向代理共用同一套身份格式：`Platform.Account:RESIN_PROXY_TOKEN`。
 
-> 如需 V0 旧格式，可设置 `RESIN_AUTH_VERSION=LEGACY_V0`，继续使用 `RESIN_PROXY_TOKEN:Platform:Account`。  
 > `RESIN_PROXY_TOKEN` 是全局默认代理密码。每个 Platform 可在管理页面设置自己的“平台代理密码”；一旦设置，该 Platform 只接受自己的密码，全局密码对该 Platform 不再生效。未设置平台代理密码时继续使用全局默认密码。
 
 HTTP Proxy 直接将身份信息写入 Proxy Auth：
@@ -314,7 +319,7 @@ curl "http://127.0.0.1:2260/my-token/MyPlatform/https/api.example.com/v1/orders"
 
 | 接入方式 | 代码侵入程度 | 说明 |
 | :--- | :--- | :--- |
-| 接入正向代理 | 🟡 **中侵入** | 需稍微修改代码：为不同用户附带不同认证信息（V1 例如 `平台.账号:密码`）。 |
+| 接入正向代理 | 🟡 **中侵入** | 需稍微修改代码：为不同用户附带不同认证信息。HTTP 与 SOCKS5 都可使用 `平台.账号:密码`。 |
 | 接入反向代理 | 🟡 **中侵入** | 需稍微修改代码：加入 `X-Resin-Account` 请求头或动态拼接带有账号的反代 URL 路径。 |
 | 接入反向代理 + 请求头规则 | 🟢 **零/低侵入** | Resin 允许通过识别业务原始头（如 `Authorization`）自动提取 Account 并进行粘性路由绑定，接入方式与非粘性反代接近。 |
 
@@ -333,7 +338,6 @@ curl "http://127.0.0.1:2260/my-token/MyPlatform/https/api.example.com/v1/orders"
 
 ```bash
 RESIN_ADMIN_TOKEN=【管理面板密码】 \
-RESIN_AUTH_VERSION=V1 \
 RESIN_PROXY_TOKEN=【代理密码】 \
 RESIN_STATE_DIR=./data/state \
 RESIN_CACHE_DIR=./data/cache \
@@ -341,6 +345,18 @@ RESIN_LOG_DIR=./data/log \
 RESIN_LISTEN_ADDRESS=0.0.0.0 \
 RESIN_PORT=2260 \
 ./resin
+```
+
+也可以在工作目录创建 `.env` 文件，然后直接运行 `./resin`：
+
+```dotenv
+RESIN_ADMIN_TOKEN=【管理面板密码】
+RESIN_PROXY_TOKEN=【代理密码】
+RESIN_STATE_DIR=./data/state
+RESIN_CACHE_DIR=./data/cache
+RESIN_LOG_DIR=./data/log
+RESIN_LISTEN_ADDRESS=0.0.0.0
+RESIN_PORT=2260
 ```
 </details>
 
@@ -363,7 +379,6 @@ go build -tags "with_quic with_wireguard with_grpc with_utls" -o resin ./cmd/res
 
 # 4. 运行程序
 RESIN_ADMIN_TOKEN=【管理面板密码】 \
-RESIN_AUTH_VERSION=V1 \
 RESIN_PROXY_TOKEN=【代理密码】 \
 RESIN_STATE_DIR=./data/state \
 RESIN_CACHE_DIR=./data/cache \
@@ -381,9 +396,11 @@ RESIN_PORT=2260 \
 - **Q: 如何让内网或本机目标不走代理节点？**
   - **A**: 配置 `RESIN_PROXY_BYPASS`，用分号、逗号或换行分隔规则。命中的请求会由 Resin 本机直连目标，而不是通过代理节点。例如：`RESIN_PROXY_BYPASS="localhost;127.*;10.*;172.16.0.0/12;192.168.*;<local>"`。规则支持精确主机、`*`/`?` 通配符、CIDR 网段，以及表示无点号本地域名的 `<local>`。
 - **Q: 启动失败提示 `RESIN_PROXY_TOKEN` 未定义？**
-  - **A**: 就算你不打算启用代理密码，也必须显式配置它为空：`RESIN_PROXY_TOKEN=""`。
-- **Q: 启动失败提示 `RESIN_AUTH_VERSION` 未定义？**
-  - **A**: 请设置为 `LEGACY_V0` 或 `V1`。新用户设置成 V1 即可。有旧数据的老用户可以参考[迁移指南](doc/v1.0.0-migration-guide.zh-CN.md)。
+  - **A**: 就算你不打算启用代理密码，也必须显式配置它为空：`RESIN_PROXY_TOKEN=""`。如果你的 shell 会丢弃空环境变量，请创建 `.env` 文件并写入 `RESIN_PROXY_TOKEN=`。
+- **Q: 为什么配置 `RESIN_AUTH_VERSION=LEGACY_V0` 会启动失败？**
+  - **A**: 当前版本已不再支持 `LEGACY_V0`，请删除 `RESIN_AUTH_VERSION` 或将其设为 `V1`。如果你正从使用旧认证格式的版本升级，请参阅 [v1.0.0 认证迁移指南](doc/v1.0.0-migration-guide.zh-CN.md)。
+- **Q: 为什么 SOCKS5 客户端连不上？**
+  - **A**: 若 `RESIN_PROXY_TOKEN` 非空，客户端需要发送 SOCKS5 用户名密码认证；若它被显式设为空字符串，则也允许 `NO AUTH`。
 - **Q: 使用反向代理 WebSocket 协议（如 ws/wss）怎么写路径？**
   - **A**: 目标无论是不是 ws/wss，URL 路径里的协议字段**依然只能写 `http` 或 `https`**（不能写 ws/wss）。Resin 会自动探测并完成 WebSocket 协议升级（Upgrade）。
 

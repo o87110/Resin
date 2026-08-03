@@ -62,6 +62,22 @@ func authenticateCredentialV1(credential string, credentialOK bool, globalToken 
 				Status:       proxyCredentialOK,
 			}
 		}
+		if tokenFirst, tokenFirstPlatform, tokenFirstAccount, ok := parseLegacyTokenCredential(credential); ok {
+			if expectedToken := effectiveProxyToken(globalToken, lookup, tokenFirstPlatform); expectedToken != "" {
+				if tokenFirst != expectedToken {
+					return proxyCredentialResult{
+						PlatformName: tokenFirstPlatform,
+						Account:      tokenFirstAccount,
+						Status:       proxyCredentialFailed,
+					}
+				}
+				return proxyCredentialResult{
+					PlatformName: tokenFirstPlatform,
+					Account:      tokenFirstAccount,
+					Status:       proxyCredentialOK,
+				}
+			}
+		}
 
 		platName, account := parseForwardCredentialV1WhenAuthDisabled(credential)
 		expectedToken := effectiveProxyToken(globalToken, lookup, platName)
@@ -74,14 +90,6 @@ func authenticateCredentialV1(credential string, credentialOK bool, globalToken 
 		}
 
 		if explicitPlatName == platName && explicitAccount == account && token == expectedToken {
-			return proxyCredentialResult{
-				PlatformName: platName,
-				Account:      account,
-				Status:       proxyCredentialOK,
-			}
-		}
-		if legacyToken, legacyPlatName, legacyAccount, ok := parseLegacyTokenCredential(credential); ok &&
-			legacyPlatName == platName && legacyAccount == account && legacyToken == expectedToken {
 			return proxyCredentialResult{
 				PlatformName: platName,
 				Account:      account,
@@ -111,76 +119,14 @@ func authenticateCredentialV1(credential string, credentialOK bool, globalToken 
 	}
 }
 
-func authenticateCredentialLegacy(credential string, credentialOK bool, globalToken string, lookup PlatformLookup) proxyCredentialResult {
-	if !credentialOK {
-		if effectiveProxyToken(globalToken, lookup, "") == "" {
-			return proxyCredentialResult{Status: proxyCredentialOK}
-		}
-		return proxyCredentialResult{Status: proxyCredentialRequired}
-	}
-
-	if globalToken == "" {
-		if strings.Count(credential, ":") >= 2 {
-			token, platName, account, ok := parseLegacyTokenCredential(credential)
-			if !ok {
-				return proxyCredentialResult{Status: proxyCredentialRequired}
-			}
-			expectedToken := effectiveProxyToken(globalToken, lookup, platName)
-			if expectedToken != "" && token != expectedToken {
-				return proxyCredentialResult{
-					PlatformName: platName,
-					Account:      account,
-					Status:       proxyCredentialFailed,
-				}
-			}
-			return proxyCredentialResult{
-				PlatformName: platName,
-				Account:      account,
-				Status:       proxyCredentialOK,
-			}
-		}
-
-		platName, account := parseLegacyPlatformAccountIdentity(credential)
-		if effectiveProxyToken(globalToken, lookup, platName) != "" {
-			return proxyCredentialResult{
-				PlatformName: platName,
-				Account:      account,
-				Status:       proxyCredentialFailed,
-			}
-		}
-		return proxyCredentialResult{
-			PlatformName: platName,
-			Account:      account,
-			Status:       proxyCredentialOK,
-		}
-	}
-
-	token, platName, account, ok := parseLegacyTokenCredential(credential)
-	if !ok {
-		return proxyCredentialResult{Status: proxyCredentialRequired}
-	}
-	expectedToken := effectiveProxyToken(globalToken, lookup, platName)
-	if expectedToken != "" && token != expectedToken {
-		return proxyCredentialResult{
-			PlatformName: platName,
-			Account:      account,
-			Status:       proxyCredentialFailed,
-		}
-	}
-	return proxyCredentialResult{
-		PlatformName: platName,
-		Account:      account,
-		Status:       proxyCredentialOK,
-	}
-}
-
 func parseLegacyTokenCredential(credential string) (token string, platformName string, account string, ok bool) {
 	colonIdx := strings.IndexByte(credential, ':')
 	if colonIdx < 0 {
 		return "", "", "", false
 	}
 	token = credential[:colonIdx]
-	platformName, account = parseLegacyPlatformAccountIdentity(credential[colonIdx+1:])
+	identity := credential[colonIdx+1:]
+	platformName, account, _ = strings.Cut(identity, ":")
 	return token, platformName, account, true
 }
 

@@ -8,9 +8,36 @@ import (
 	"time"
 
 	"github.com/Resinat/Resin/internal/proxy"
+	"github.com/Resinat/Resin/internal/state"
 )
 
 func ptrInt(v int) *int { return &v }
+
+func TestEnsureRequestLogSchemaUpgradesExistingDatabase(t *testing.T) {
+	db, err := state.OpenDB(filepath.Join(t.TempDir(), "request-logs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec(`CREATE TABLE request_logs (id TEXT PRIMARY KEY)`); err != nil {
+		t.Fatalf("create legacy request_logs: %v", err)
+	}
+	if err := ensureRequestLogSchema(db); err != nil {
+		t.Fatalf("ensureRequestLogSchema: %v", err)
+	}
+	for _, column := range []string{
+		"first_byte_duration_ns",
+		"connect_attempt_count",
+		"connect_failover_used",
+		"connect_attempt_trace_json",
+	} {
+		exists, err := hasRequestLogColumn(db, "request_logs", column)
+		if err != nil || !exists {
+			t.Fatalf("expected migrated column %s, exists=%v err=%v", column, exists, err)
+		}
+	}
+}
 
 func TestRepo_InsertListGetPayloads(t *testing.T) {
 	repo := NewRepo(t.TempDir(), 1<<20, 5)
@@ -22,60 +49,62 @@ func TestRepo_InsertListGetPayloads(t *testing.T) {
 	ts := time.Now().Add(-time.Minute).UnixNano()
 	rows := []proxy.RequestLogEntry{
 		{
-			ID:                "log-a",
-			StartedAtNs:       ts,
-			ProxyType:         proxy.ProxyTypeForward,
-			ClientIP:          "10.0.0.1",
-			PlatformID:        "plat-1",
-			PlatformName:      "Platform One",
-			Account:           "acct-a",
-			TargetHost:        "example.com",
-			TargetURL:         "https://example.com/a",
-			DurationNs:        int64(12 * time.Millisecond),
-			NetOK:             true,
-			HTTPMethod:        "GET",
-			HTTPStatus:        200,
-			ResinError:        "",
-			UpstreamStage:     "",
-			UpstreamErrKind:   "",
-			UpstreamErrno:     "",
-			UpstreamErrMsg:    "",
-			IngressBytes:      1234,
-			EgressBytes:       567,
-			ReqHeadersLen:     8,
-			ReqBodyLen:        7,
-			RespHeadersLen:    6,
-			RespBodyLen:       5,
-			ReqHeaders:        []byte("req-h-a"),
-			ReqBody:           []byte("req-b-a"),
-			RespHeaders:       []byte("resp-h-a"),
-			RespBody:          []byte("resp-b-a"),
-			ReqBodyTruncated:  true,
-			RespBodyTruncated: true,
+			ID:                  "log-a",
+			StartedAtNs:         ts,
+			ProxyType:           proxy.ProxyTypeForward,
+			ClientIP:            "10.0.0.1",
+			PlatformID:          "plat-1",
+			PlatformName:        "Platform One",
+			Account:             "acct-a",
+			TargetHost:          "example.com",
+			TargetURL:           "https://example.com/a",
+			DurationNs:          int64(12 * time.Millisecond),
+			FirstByteDurationNs: int64(7 * time.Millisecond),
+			NetOK:               true,
+			HTTPMethod:          "GET",
+			HTTPStatus:          200,
+			ResinError:          "",
+			UpstreamStage:       "",
+			UpstreamErrKind:     "",
+			UpstreamErrno:       "",
+			UpstreamErrMsg:      "",
+			IngressBytes:        1234,
+			EgressBytes:         567,
+			ReqHeadersLen:       8,
+			ReqBodyLen:          7,
+			RespHeadersLen:      6,
+			RespBodyLen:         5,
+			ReqHeaders:          []byte("req-h-a"),
+			ReqBody:             []byte("req-b-a"),
+			RespHeaders:         []byte("resp-h-a"),
+			RespBody:            []byte("resp-b-a"),
+			ReqBodyTruncated:    true,
+			RespBodyTruncated:   true,
 		},
 		{
-			ID:              "log-b",
-			StartedAtNs:     ts,
-			ProxyType:       proxy.ProxyTypeReverse,
-			ClientIP:        "10.0.0.2",
-			PlatformID:      "plat-2",
-			PlatformName:    "Platform Two",
-			Account:         "acct-b",
-			TargetHost:      "example.org",
-			TargetURL:       "https://example.org/b",
-			DurationNs:      int64(20 * time.Millisecond),
-			NetOK:           false,
-			HTTPMethod:      "POST",
-			HTTPStatus:      502,
-			ResinError:      "UPSTREAM_REQUEST_FAILED",
-			UpstreamStage:   "reverse_roundtrip",
-			UpstreamErrKind: "connection_refused",
-			UpstreamErrno:   "ECONNREFUSED",
-			UpstreamErrMsg:  "dial tcp 203.0.113.1:443: connect: connection refused",
-			IngressBytes:    2222,
-			EgressBytes:     1111,
-			ReqBodyLen:      10,
-			RespBodyLen:     11,
+			ID:                  "log-b",
+			StartedAtNs:         ts,
+			ProxyType:           proxy.ProxyTypeReverse,
+			ClientIP:            "10.0.0.2",
+			PlatformID:          "plat-2",
+			PlatformName:        "Platform Two",
+			Account:             "acct-b",
+			TargetHost:          "example.org",
+			TargetURL:           "https://example.org/b",
+			DurationNs:          int64(20 * time.Millisecond),
+			FirstByteDurationNs: int64(15 * time.Millisecond),
+			NetOK:               false,
+			HTTPMethod:          "POST",
+			HTTPStatus:          502,
+			ResinError:          "UPSTREAM_REQUEST_FAILED",
+			UpstreamStage:       "reverse_roundtrip",
+			UpstreamErrKind:     "connection_refused",
+			UpstreamErrno:       "ECONNREFUSED",
+			UpstreamErrMsg:      "dial tcp 203.0.113.1:443: connect: connection refused",
+			IngressBytes:        2222,
+			EgressBytes:         1111,
+			ReqBodyLen:          10,
+			RespBodyLen:         11,
 		},
 	}
 	inserted, err := repo.InsertBatch(rows)
@@ -98,6 +127,9 @@ func TestRepo_InsertListGetPayloads(t *testing.T) {
 	}
 	if len(list) != 2 {
 		t.Fatalf("list len: got %d, want %d", len(list), 2)
+	}
+	if list[0].FirstByteDurationNs != int64(7*time.Millisecond) || list[1].FirstByteDurationNs != int64(15*time.Millisecond) {
+		t.Fatalf("first byte durations: got [%d, %d]", list[0].FirstByteDurationNs, list[1].FirstByteDurationNs)
 	}
 	if list[0].ID != "log-a" || list[1].ID != "log-b" {
 		t.Fatalf("list order (ts desc, id asc tie-break): got [%s, %s]", list[0].ID, list[1].ID)
